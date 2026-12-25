@@ -176,3 +176,36 @@ cerro-torre discharges (ociLayoutEnforcement, absolutePathRejection {plus} SafeP
 vordr repair; SPARK gate fix (config-gen {plus} SPARK_Mode consistency); CI root-fixes
 (A2ML carve-out, `.hypatia-baseline.json` for .res/.dats, workflow pin{plus}timeouts);
 CLAUDE.md affinescript→AffineScript reconciliation (stapeln ++#++89 {plus} svalinn ++#++32).
+
+[[pass-2026-12-25--abi-obligations-in-dependency-order]]
+== Pass 2026-12-25 — stapeln ABI obligations, in dependency order
+
+Scope: the Idris2 ABI layer in `src/abi/` only. Everything else in this file
+(cerro-torre, vordr, SPARK, ATS) lives in other repositories and was not
+touched or re-run in this pass.
+
+Toolchain note: the claim above that idris2 is "already installed" does not
+hold for a fresh container. This pass built Idris2 0.8.0 from the `v0.8.0`
+tag with Chez Scheme 9.5.8 (`apt-get install chezscheme libgmp-dev`, then
+`make bootstrap SCHEME=chezscheme`) and ran the *stage-1* binary
+(`build/exec/idris2`) with `IDRIS2_PATH` set to the freshly built `prelude`
+and `base` ttc directories. Commands, run in `src/abi/`:
+`idris2 --check Tiling.idr`, `idris2 --check Ports.idr`, `sh check-negative.sh`.
+`idris2 --build abi.ipkg` was *not run* in this pass (it needs `contrib`,
+which had not finished building).
+
+[cols="1,3,2,3",options="header",]
+|===
+|Order |Obligation |State |Evidence or blocker
+|1 |Each ABI struct layout, _as defined in `Layout.idr`_, tiles `[0, totalSize)`: sizes sum to the total, every field is in bounds, and *all* pairs of fields are disjoint. Everything that marshals through `Foreign.idr` rests on this. The earlier proofs were stated over inlined copies of the field lists, and `AllNonOverlapping` relates only adjacent fields. |*PROVEN* |`src/abi/Tiling.idr`: `tilesSum`, `tilesEndUnique`, `tilesLowerBound`, `tilesUpperBound`, `tilesDisjoint`; instances for ServiceSpec, StackSpecHeader, ValidationFindingHeader. Refutations: `serviceSpecNot41`, `overlapNotTiled`, `gapNotTiled`.
+|2 |`ValidPort` is decidable, and the decision agrees with `isValidPort`. |*PROVEN* |`src/abi/Ports.idr`: `decValidPort`, `portZeroRefuted`.
+|3 |Decoder soundness: `intToResult n = Just r -> resultToInt r = n` (the converse of `resultRoundTrip`; without it a decoded code is not known to be the code that was sent). |*OPEN* |Tried: clauses for the literals 0..4 are accepted, but the remaining case `sound _ _ _` is reported as missing, and for a neutral `n : Int` the term `intToResult n` does not reduce, so the default branch cannot be shown to be `Nothing`. `Int` is primitive: there is no induction and no in-language proof that `n` differs from five literals. Routes that keep the statement: (a) decode from a finite index (`Fin 5`, or `Nat` with a bound) and convert at the boundary; (b) state the primitive fact about `Int` equality as an `ASSUMED` boundary row. The statement must not be weakened to the five literal cases.
+|4 |The `Int` constants `serviceSpecSizeBytes`, `stackSpecHeaderSizeBytes`, `validationFindingHeaderSizeBytes` equal the proved `Nat` totals. |*OPEN* |Not attempted. Needs a `Nat`-to-`Int` cast to reduce on literals; cheaper to define the constants as `cast (totalSize ...)` so there is nothing to prove.
+|5 |The Zig `extern struct` layouts in `ffi/zig` match `Layout.idr` (offsets and `@sizeOf`). |*OPEN* |Not attempted; cross-language. Needs comptime assertions on the Zig side generated from, or checked against, `Layout.idr`. Until then the Idris layouts are a model, not the ABI.
+|6 |`src/abi/abi.ipkg` built by a CI gate, with `check-negative.sh`. |*OPEN* |Not attempted: workflow change, out of scope for this pass.
+|===
+
+Negative control: `src/abi/NegTiling.idr` and `src/abi/NegPorts.idr` state five
+false theorems and are not in `abi.ipkg`. `sh src/abi/check-negative.sh`
+passes only if each named claim is refused with a type error; it reads the
+output and does not trust the exit status.
