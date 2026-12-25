@@ -1,4 +1,10 @@
-#!/usr/bin/env bash
+gate_deno_tests() {
+  # frontend/tests and one unit test import the compiled frontend, which needs
+  # its runtime package installed.
+  (cd "${ROOT_DIR}/frontend" && deno install --frozen) || return 1
+  cd "${ROOT_DIR}" || return 1
+  deno test --allow-all --node-modules-dir=manual tests frontend/tests
+}#!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 
 set -u
@@ -55,7 +61,7 @@ gate_frontend_build() {
     react_compiler_info_snapshot="$(cat "${react_compiler_info_file}")"
   fi
 
-  if ! timeout 300s rescript build; then
+  if ! timeout 300s deno run --frozen -A npm:rescript build; then
     return 1
   fi
 
@@ -78,14 +84,20 @@ gate_backend_tests() {
     MIX_OS_CONCURRENCY_LOCK=0 mix test
 }
 
+gate_zig_tests() {
+  (cd "${ROOT_DIR}/ffi/zig" && zig build install test) &&
+    (cd "${ROOT_DIR}/dom-mounter/ffi/zig" && zig build install test)
+}
+
 echo "stapeln readiness checks"
 echo "root: ${ROOT_DIR}"
 
 run_gate "Repo clean (tracked + untracked)" gate_repo_clean
 run_gate "ReScript lockfiles not tracked" gate_rescript_locks_untracked
-run_gate "Root Deno tests" gate_deno_tests
+run_gate "Deno tests" gate_deno_tests
 run_gate "Frontend ReScript build" gate_frontend_build
 run_gate "Backend Mix tests" gate_backend_tests
+run_gate "Zig FFI tests" gate_zig_tests
 
 echo
 echo "== Summary"
