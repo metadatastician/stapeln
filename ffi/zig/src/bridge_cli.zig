@@ -84,120 +84,116 @@ pub fn main() !void {
     const payload_json = args[2];
 
     const store_path = std.process.getEnvVarOwned(allocator, "STAPELN_NATIVE_STORE") catch "/tmp/stapeln-native-store.json";
-    var store = readStore(allocator, store_path) catch |err| switch (err) {
-        error.StoreUnreadable => {
-            try writeError("store_unreadable");
-            return;
-        },
-    };
-
-    if (std.mem.eql(u8, op, "list_stacks")) {
-        _ = parsePayload(EmptyPayload, allocator, payload_json) catch {
-            try writeError("invalid_payload");
-            return;
-        };
-
-        try writeOk(.{ .ok = store.stacks });
-        return;
-    }
 
     if (std.mem.eql(u8, op, "create_stack")) {
-        const payload = parsePayload(CreatePayload, allocator, payload_json) catch {
-            try writeError("invalid_payload");
-            return;
-        };
-
-        const now = try nowTimestamp(allocator);
-        const new_id = if (store.next_id == 0) 1 else store.next_id;
-
-        const stack = Stack{
-            .id = new_id,
-            .name = nonEmpty(payload.name) orelse try std.fmt.allocPrint(allocator, "stack-{d}", .{new_id}),
-            .description = nonEmpty(payload.description),
-            .services = try normalizeServices(allocator, payload.services),
-            .created_at = now,
-            .updated_at = now,
-        };
-
-        store.stacks = try appendStack(allocator, store.stacks, stack);
-        store.next_id = new_id + 1;
-
-        writeStore(allocator, store_path, store) catch {
-            try writeError("store_write_failed");
-            return;
-        };
-        try writeOk(.{ .ok = stack });
-        return;
-    }
-
-    if (std.mem.eql(u8, op, "get_stack")) {
-        const payload = parsePayload(IdPayload, allocator, payload_json) catch {
-            try writeError("invalid_payload");
-            return;
-        };
-
-        const index = findStackIndex(store.stacks, payload.id) orelse {
-            try writeError("not_found");
-            return;
-        };
-
-        try writeOk(.{ .ok = store.stacks[index] });
-        return;
+        const payload = parsePayload(CreatePayload, allocator, payload_json) catch
+            return writeError("invalid_payload");
+        const stack = createStack(allocator, store_path, payload) catch |err| return writeFailure(err);
+        return writeOk(.{ .ok = stack });
     }
 
     if (std.mem.eql(u8, op, "update_stack")) {
-        const payload = parsePayload(UpdatePayload, allocator, payload_json) catch {
-            try writeError("invalid_payload");
-            return;
-        };
+        const payload = parsePayload(UpdatePayload, allocator, payload_json) catch
+            return writeError("invalid_payload");
+        const stack = updateStack(allocator, store_path, payload) catch |err| return writeFailure(err);
+        return writeOk(.{ .ok = stack });
+    }
 
-        const index = findStackIndex(store.stacks, payload.id) orelse {
-            try writeError("not_found");
-            return;
-        };
+    const store = readStore(allocator, store_path) catch |err| return writeFailure(err);
 
-        var current = store.stacks[index];
+    if (std.mem.eql(u8, op, "list_stacks")) {
+        _ = parsePayload(EmptyPayload, allocator, payload_json) catch return writeError("invalid_payload");
+        return writeOk(.{ .ok = store.stacks });
+    }
 
-        if (nonEmpty(payload.attrs.name)) |name| {
-            current.name = name;
-        }
-
-        if (nonEmpty(payload.attrs.description)) |description| {
-            current.description = description;
-        }
-
-        if (payload.attrs.services) |services| {
-            current.services = try normalizeServices(allocator, services);
-        }
-
-        current.updated_at = try nowTimestamp(allocator);
-        store.stacks[index] = current;
-
-        writeStore(allocator, store_path, store) catch {
-            try writeError("store_write_failed");
-            return;
-        };
-        try writeOk(.{ .ok = current });
-        return;
+    if (std.mem.eql(u8, op, "get_stack")) {
+        const payload = parsePayload(IdPayload, allocator, payload_json) catch return writeError("invalid_payload");
+        const index = findStackIndex(store.stacks, payload.id) orelse return writeError("not_found");
+        return writeOk(.{ .ok = store.stacks[index] });
     }
 
     if (std.mem.eql(u8, op, "validate_stack")) {
-        const payload = parsePayload(IdPayload, allocator, payload_json) catch {
-            try writeError("invalid_payload");
-            return;
-        };
-
-        const index = findStackIndex(store.stacks, payload.id) orelse {
-            try writeError("not_found");
-            return;
-        };
-
-        const report = try validateStack(allocator, store.stacks[index]);
-        try writeOk(.{ .ok = report });
-        return;
+        const payload = parsePayload(IdPayload, allocator, payload_json) catch return writeError("invalid_payload");
+        const index = findStackIndex(store.stacks, payload.id) orelse return writeError("not_found");
+        return writeOk(.{ .ok = try validateStack(allocator, store.stacks[index]) });
     }
 
     try writeError("unsupported_operation");
+}
+
+fn createStack(allocator: std.mem.Allocator, store_path: []const u8, payload: CreatePayload) !Stack {
+    const lock = try lockStore(allocator, store_path);
+    defer lock.close();
+    var store = try readStore(allocator, store_path);
+
+    const now = try nowTimestamp(allocator);
+    const new_id = if (store.next_id == 0) 1 else store.next_id;
+
+    const stack = Stack{
+        .id = new_id,
+        .name = nonEmpty(payload.name) orelse try std.fmt.allocPrint(allocator, "stack-{d}", .{new_id}),
+        .description = nonEmpty(payload.description),
+        .services = try normalizeServices(allocator, payload.services),
+        .created_at = now,
+        .updated_at = now,
+    };
+
+    store.stacks = try appendStack(allocator, store.stacks, stack);
+    store.next_id = new_id + 1;
+
+    writeStore(allocator, store_path, store) catch return error.StoreWriteFailed;
+    return stack;
+}
+
+fn updateStack(allocator: std.mem.Allocator, store_path: []const u8, payload: UpdatePayload) !Stack {
+    const lock = try lockStore(allocator, store_path);
+    defer lock.close();
+    var store = try readStore(allocator, store_path);
+
+    const index = findStackIndex(store.stacks, payload.id) orelse return error.NotFound;
+    var current = store.stacks[index];
+
+    if (nonEmpty(payload.attrs.name)) |name| {
+        current.name = name;
+    }
+
+    if (nonEmpty(payload.attrs.description)) |description| {
+        current.description = description;
+    }
+
+    if (payload.attrs.services) |services| {
+        current.services = try normalizeServices(allocator, services);
+    }
+
+    current.updated_at = try nowTimestamp(allocator);
+    store.stacks[index] = current;
+
+    writeStore(allocator, store_path, store) catch return error.StoreWriteFailed;
+    return current;
+}
+
+/// Every call is its own process, so a change must hold this lock from reading
+/// the store to renaming the new one into place. Without it two changes at once
+/// both start from the same store and the second drops the first. Readers need
+/// no lock: a rename shows them either the old store or the new one. The lock is
+/// a separate file because the store file itself is replaced. The system
+/// releases it when the process ends, however it ends.
+fn lockStore(allocator: std.mem.Allocator, store_path: []const u8) !std.fs.File {
+    if (std.fs.path.dirname(store_path)) |parent| {
+        std.fs.cwd().makePath(parent) catch return error.StoreWriteFailed;
+    }
+    const lock_path = try std.fmt.allocPrint(allocator, "{s}.lock", .{store_path});
+    return std.fs.cwd().createFile(lock_path, .{ .truncate = false, .lock = .exclusive, .mode = 0o600 }) catch
+        return error.StoreWriteFailed;
+}
+
+fn writeFailure(err: anyerror) !void {
+    return switch (err) {
+        error.NotFound => writeError("not_found"),
+        error.StoreUnreadable => writeError("store_unreadable"),
+        error.StoreWriteFailed => writeError("store_write_failed"),
+        else => err,
+    };
 }
 
 fn parsePayload(comptime T: type, allocator: std.mem.Allocator, json: []const u8) !T {
@@ -496,4 +492,31 @@ test "store: a write replaces the file, keeps its mode and leaves no temporary f
     var count: usize = 0;
     while (try entries.next()) |_| count += 1;
     try std.testing.expectEqual(@as(usize, 1), count);
+}
+
+fn createMany(store_path: []const u8, failures: *std.atomic.Value(usize)) void {
+    for (0..5) |_| {
+        var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+        defer arena.deinit();
+        _ = createStack(arena.allocator(), store_path, .{ .name = "one of many" }) catch {
+            _ = failures.fetchAdd(1, .monotonic);
+        };
+    }
+}
+
+test "store: creates at the same time are all kept, each with its own id" {
+    var fixture = try StoreFixture.init();
+    defer fixture.deinit();
+
+    var failures = std.atomic.Value(usize).init(0);
+    var threads: [8]std.Thread = undefined;
+    for (&threads) |*thread| {
+        thread.* = try std.Thread.spawn(.{}, createMany, .{ fixture.path, &failures });
+    }
+    for (threads) |thread| thread.join();
+
+    try std.testing.expectEqual(@as(usize, 0), failures.load(.monotonic));
+    const store = try readStore(fixture.arena.allocator(), fixture.path);
+    try std.testing.expectEqual(@as(usize, 40), store.stacks.len);
+    for (store.stacks, 1..) |stack, id| try std.testing.expectEqual(id, stack.id);
 }
