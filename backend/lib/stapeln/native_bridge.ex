@@ -185,7 +185,9 @@ defmodule Stapeln.NativeBridge do
   end
 
   defp decode_service(service) do
-    for key <- [:name, :kind, :port], value = service[Atom.to_string(key)], into: %{} do
+    for key <- [:name, :kind, :port, :depends_on],
+        value = service[Atom.to_string(key)],
+        into: %{} do
       {key, value}
     end
   end

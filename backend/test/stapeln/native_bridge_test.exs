@@ -11,15 +11,19 @@ defmodule Stapeln.NativeBridgeTest do
 
   @stack ~s({"id":7,"name":"shop","description":null,) <>
            ~s("services":[{"name":"api","kind":"web","port":3000},) <>
-           ~s({"name":"job","kind":"worker","port":null}],) <>
+           ~s({"name":"job","kind":"worker","port":null,"depends_on":["api"]}],) <>
+           ~s("design":{"canvas":{"zoom":2}},) <>
            ~s("created_at":"1798184261","updated_at":"1798184262"})
 
   @decoded %{
     id: 7,
     name: "shop",
     description: nil,
-    services: [%{name: "api", kind: "web", port: 3000}, %{name: "job", kind: "worker"}],
-    design: nil,
+    services: [
+      %{name: "api", kind: "web", port: 3000},
+      %{name: "job", kind: "worker", depends_on: ["api"]}
+    ],
+    design: %{"canvas" => %{"zoom" => 2}},
     created_at: ~U[2026-12-25 07:37:41Z],
     updated_at: ~U[2026-12-25 07:37:42Z]
   }

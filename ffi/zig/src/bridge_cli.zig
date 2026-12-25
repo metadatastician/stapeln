@@ -7,6 +7,7 @@ const Service = struct {
     name: []const u8,
     kind: []const u8 = "unknown",
     port: ?i32 = null,
+    depends_on: ?std.json.Value = null,
 };
 
 const Stack = struct {
@@ -14,6 +15,8 @@ const Stack = struct {
     name: []const u8,
     description: ?[]const u8 = null,
     services: []Service = &[_]Service{},
+    /// The canvas document, kept exactly as sent. The bridge never reads it.
+    design: ?std.json.Value = null,
     created_at: []const u8,
     updated_at: []const u8,
 };
@@ -28,18 +31,21 @@ const ServiceInput = struct {
     name: ?[]const u8 = null,
     kind: ?[]const u8 = null,
     port: ?i32 = null,
+    depends_on: ?std.json.Value = null,
 };
 
 const CreatePayload = struct {
     name: ?[]const u8 = null,
     description: ?[]const u8 = null,
     services: ?[]ServiceInput = null,
+    design: ?std.json.Value = null,
 };
 
 const UpdateAttrs = struct {
     name: ?[]const u8 = null,
     description: ?[]const u8 = null,
     services: ?[]ServiceInput = null,
+    design: ?std.json.Value = null,
 };
 
 const UpdatePayload = struct {
@@ -139,6 +145,7 @@ fn createStack(allocator: std.mem.Allocator, store_path: []const u8, payload: Cr
         .name = nonEmpty(payload.name) orelse try std.fmt.allocPrint(allocator, "stack-{d}", .{new_id}),
         .description = nonEmpty(payload.description),
         .services = try normalizeServices(allocator, payload.services),
+        .design = payload.design,
         .created_at = now,
         .updated_at = now,
     };
@@ -168,6 +175,10 @@ fn updateStack(allocator: std.mem.Allocator, store_path: []const u8, payload: Up
 
     if (payload.attrs.services) |services| {
         current.services = try normalizeServices(allocator, services);
+    }
+
+    if (payload.attrs.design) |design| {
+        current.design = design;
     }
 
     current.updated_at = try nowTimestamp(allocator);
@@ -218,7 +229,10 @@ fn writeFailure(err: anyerror) !void {
 }
 
 fn parsePayload(comptime T: type, allocator: std.mem.Allocator, json: []const u8) !T {
-    const parsed = try std.json.parseFromSlice(T, allocator, json, .{ .ignore_unknown_fields = true });
+    const parsed = try std.json.parseFromSlice(T, allocator, json, .{
+        .ignore_unknown_fields = true,
+        .parse_numbers = false, // keep numbers inside a design as they were written
+    });
     return parsed.value;
 }
 
@@ -243,6 +257,7 @@ fn normalizeServices(allocator: std.mem.Allocator, services_opt: ?[]ServiceInput
             .name = nonEmpty(service.name) orelse "unnamed-service",
             .kind = nonEmpty(service.kind) orelse "unknown",
             .port = if (service.port != null and service.port.? > 0) service.port.? else null,
+            .depends_on = service.depends_on,
         };
     }
     return normalized;
@@ -277,8 +292,12 @@ fn readStore(allocator: std.mem.Allocator, store_path: []const u8) !Store {
 
     const data = file.readToEndAlloc(allocator, 4 * 1024 * 1024) catch return error.StoreUnreadable;
 
-    const parsed = std.json.parseFromSlice(Store, allocator, data, .{ .ignore_unknown_fields = true }) catch
-        return error.StoreUnreadable;
+    // An unknown field means a newer version wrote this store. Reading on would
+    // drop that field at the next save, so refuse instead.
+    const parsed = std.json.parseFromSlice(Store, allocator, data, .{
+        .ignore_unknown_fields = false,
+        .parse_numbers = false,
+    }) catch return error.StoreUnreadable;
 
     return parsed.value;
 }
@@ -560,4 +579,40 @@ test "store: a linked store keeps its link and saves to the real file" {
     try std.testing.expectEqualStrings("durable/real.json", try fixture.tmp.dir.readLink("store.json", &buffer));
     const store = try readStore(allocator, fixture.path);
     try std.testing.expectEqual(@as(usize, 2), store.stacks.len);
+}
+
+test "store: a design and service dependencies are kept through create and update" {
+    var fixture = try StoreFixture.init();
+    defer fixture.deinit();
+    const allocator = fixture.arena.allocator();
+
+    const design = "{\"canvas\":{\"zoom\":1.50,\"big\":12345678901234567890123},\"note\":\"Vörðr\"}";
+    const create = "{\"name\":\"d\",\"design\":" ++ design ++
+        ",\"services\":[{\"name\":\"api\",\"kind\":\"web\",\"depends_on\":[\"db\"]}]}";
+    _ = try createStack(allocator, fixture.path, try parsePayload(CreatePayload, allocator, create));
+    // Renaming the stack must not touch the rest.
+    _ = try updateStack(allocator, fixture.path, .{ .id = 1, .attrs = .{ .name = "renamed" } });
+
+    const store = try readStore(allocator, fixture.path);
+    const saved = store.stacks[0];
+    try std.testing.expectEqualStrings("renamed", saved.name);
+    try std.testing.expectEqualStrings(design, try std.json.Stringify.valueAlloc(allocator, saved.design, .{}));
+    try std.testing.expectEqualStrings(
+        "[\"db\"]",
+        try std.json.Stringify.valueAlloc(allocator, saved.services[0].depends_on, .{}),
+    );
+
+    const update = "{\"id\":1,\"attrs\":{\"design\":{\"canvas\":2}}}";
+    const updated = try updateStack(allocator, fixture.path, try parsePayload(UpdatePayload, allocator, update));
+    try std.testing.expectEqualStrings(
+        "{\"canvas\":2}",
+        try std.json.Stringify.valueAlloc(allocator, updated.design, .{}),
+    );
+}
+
+test "store: a store with a field from a newer version is refused" {
+    var fixture = try StoreFixture.init();
+    defer fixture.deinit();
+    try fixture.expectRefused("{\"next_id\":1,\"stacks\":[],\"later\":true}");
+    try fixture.expectRefused("{\"next_id\":2,\"stacks\":[{\"id\":1,\"name\":\"a\",\"created_at\":\"0\",\"updated_at\":\"0\",\"later\":1}]}");
 }
