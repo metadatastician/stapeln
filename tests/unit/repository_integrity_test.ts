@@ -20,7 +20,11 @@ async function repositoryFileExists(path: string): Promise<boolean> {
 }
 
 Deno.test("Repository metadata: removed container-stack gitlinks have no stale submodule entries", async () => {
-  const gitmodules = await readRepositoryFile(".gitmodules");
+  // The file itself went with the last submodule (#62). Absent means nothing is
+  // declared; if it comes back, the removed entries must not come with it.
+  const gitmodules = await repositoryFileExists(".gitmodules")
+    ? await readRepositoryFile(".gitmodules")
+    : "";
   const removedGitlinks = ["cerro-torre", "rokur", "selur", "svalinn", "vordr"];
 
   for (const name of removedGitlinks) {

@@ -13,6 +13,8 @@ defmodule StapelnGrpc.StackService.Server do
       %StapelnGrpc.ListStacksResponse{
         stacks: Enum.map(stacks, &to_stack_payload/1)
       }
+    else
+      {:error, reason} -> raise_store_error(reason)
     end
   end
 
@@ -27,6 +29,8 @@ defmodule StapelnGrpc.StackService.Server do
 
     with {:ok, stack} <- Stacks.create(attrs) do
       %StapelnGrpc.StackResponse{stack: to_stack_payload(stack)}
+    else
+      {:error, reason} -> raise_store_error(reason)
     end
   end
 
@@ -39,6 +43,7 @@ defmodule StapelnGrpc.StackService.Server do
     else
       {:error, :invalid_id} -> raise_rpc_error(:invalid_argument, "invalid stack id")
       {:error, :not_found} -> raise_rpc_error(:not_found, "stack not found")
+      {:error, reason} -> raise_store_error(reason)
     end
   end
 
@@ -51,6 +56,7 @@ defmodule StapelnGrpc.StackService.Server do
     else
       {:error, :invalid_id} -> raise_rpc_error(:invalid_argument, "invalid stack id")
       {:error, :not_found} -> raise_rpc_error(:not_found, "stack not found")
+      {:error, reason} -> raise_store_error(reason)
     end
   end
 
@@ -67,6 +73,7 @@ defmodule StapelnGrpc.StackService.Server do
     else
       {:error, :invalid_id} -> raise_rpc_error(:invalid_argument, "invalid stack id")
       {:error, :not_found} -> raise_rpc_error(:not_found, "stack not found")
+      {:error, reason} -> raise_store_error(reason)
     end
   end
 
@@ -169,6 +176,12 @@ defmodule StapelnGrpc.StackService.Server do
         raise_rpc_error(:unauthenticated, "missing or invalid API token")
     end
   end
+
+  defp raise_store_error(message) when is_binary(message),
+    do: raise_rpc_error(:invalid_argument, message)
+
+  defp raise_store_error(_reason),
+    do: raise_rpc_error(:unavailable, "the stack store is unavailable")
 
   defp raise_rpc_error(status, message) do
     raise GRPC.RPCError, status: status, message: message

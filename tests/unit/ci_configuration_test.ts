@@ -120,10 +120,10 @@ Deno.test("Dependabot: changed ecosystems have the intended pull request limits"
   );
 
   assertEquals(limits.get("github-actions"), 2);
-  assertEquals(limits.get("cargo"), 0);
-  assertEquals(limits.get("mix"), 3);
-  assertEquals(limits.get("npm"), 3);
-  assertEquals(limits.get("pip"), 3);
+  // 0 means security updates only: dependabot.yml says why.
+  assertEquals(limits.get("mix"), 0);
+  assertEquals(limits.get("npm"), 0);
+  assertEquals(limits.size, 3, "no other ecosystem has a manifest here");
 });
 
 Deno.test("Dependabot: adjacent update blocks do not inherit another ecosystem's limit", async () => {
@@ -136,22 +136,24 @@ Deno.test("Dependabot: adjacent update blocks do not inherit another ecosystem's
 
   assertEquals(
     byEcosystem.size,
-    6,
+    3,
     "every configured ecosystem should be parsed exactly once",
   );
-  assertEquals(byEcosystem.get("cargo")?.openPullRequestsLimit, 0);
-  assertEquals(byEcosystem.get("mix")?.openPullRequestsLimit, 3);
-  assertEquals(
-    byEcosystem.get("nix")?.openPullRequestsLimit,
-    undefined,
-    "the final Nix block must not inherit pip's limit",
-  );
+  assertEquals(byEcosystem.get("github-actions")?.openPullRequestsLimit, 2);
+  assertEquals(byEcosystem.get("mix")?.openPullRequestsLimit, 0);
+
+  // Each ecosystem must be scanned where its manifest really is.
+  const directories = new Map([
+    ["github-actions", "/"],
+    ["mix", "/backend"],
+    ["npm", "/frontend"],
+  ]);
 
   for (const update of updates) {
     assertEquals(
       update.directory,
-      "/",
-      `${update.ecosystem} should continue to scan the repository root`,
+      directories.get(update.ecosystem),
+      `${update.ecosystem} should scan the directory holding its manifest`,
     );
     assertEquals(
       update.interval,
@@ -278,7 +280,7 @@ Deno.test("CodeQL: every action is recorded in the actions lockfile, with an imm
       `${dependency} should have a dependency entry in actions.lock`,
     );
     assert(
-      FULL_SHA.test(commit),
+      FULL_SHA.test(commit as string),
       `${dependency} is locked to ${commit}, which is not an immutable 40-character commit SHA`,
     );
   }
@@ -289,13 +291,13 @@ Deno.test("Reusable workflows retain their expected entry points and permissions
     {
       path: ".github/workflows/governance.yml",
       action:
-        "hyperpolymath/standards/.github/workflows/governance-reusable.yml",
+        "metadatastician/standards/.github/workflows/governance-reusable.yml",
       permissions: ["actions: read", "contents: read"],
     },
     {
       path: ".github/workflows/hypatia-scan.yml",
       action:
-        "hyperpolymath/standards/.github/workflows/hypatia-scan-reusable.yml",
+        "metadatastician/standards/.github/workflows/hypatia-scan-reusable.yml",
       permissions: [
         "actions: read",
         "contents: read",
@@ -305,7 +307,7 @@ Deno.test("Reusable workflows retain their expected entry points and permissions
     {
       path: ".github/workflows/scorecard.yml",
       action:
-        "hyperpolymath/standards/.github/workflows/scorecard-reusable.yml",
+        "metadatastician/standards/.github/workflows/scorecard-reusable.yml",
       permissionScope: "scorecard",
       permissions: [
         "actions: read",

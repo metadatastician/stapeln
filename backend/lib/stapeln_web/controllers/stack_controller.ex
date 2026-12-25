@@ -2,6 +2,8 @@
 defmodule StapelnWeb.StackController do
   use StapelnWeb, :controller
 
+  import StapelnWeb.StoreError, only: [store_failed: 2]
+
   alias Stapeln.Stacks
   alias Stapeln.Crypto
   alias Stapeln.Design
@@ -9,6 +11,8 @@ defmodule StapelnWeb.StackController do
   def index(conn, _params) do
     with {:ok, stacks} <- Stacks.list() do
       json(conn, %{data: Enum.map(stacks, &serialize_stack/1)})
+    else
+      {:error, _reason} -> store_failed(conn, "stack")
     end
   end
 
@@ -20,6 +24,7 @@ defmodule StapelnWeb.StackController do
       |> json(%{data: serialize_stack(stack)})
     else
       {:error, message} when is_binary(message) -> bad_request(conn, message)
+      {:error, reason} when is_atom(reason) -> store_failed(conn, "stack")
     end
   end
 
@@ -30,6 +35,7 @@ defmodule StapelnWeb.StackController do
     else
       {:error, :invalid_id} -> bad_request(conn, "invalid stack id")
       {:error, :not_found} -> not_found(conn)
+      {:error, reason} when is_atom(reason) -> store_failed(conn, "stack")
     end
   end
 
@@ -43,6 +49,7 @@ defmodule StapelnWeb.StackController do
     else
       {:error, :invalid_id} -> bad_request(conn, "invalid stack id")
       {:error, :not_found} -> not_found(conn)
+      {:error, reason} when is_atom(reason) -> store_failed(conn, "stack")
       {:error, message} when is_binary(message) -> bad_request(conn, message)
     end
   end
@@ -54,6 +61,7 @@ defmodule StapelnWeb.StackController do
     else
       {:error, :invalid_id} -> bad_request(conn, "invalid stack id")
       {:error, :not_found} -> not_found(conn)
+      {:error, reason} when is_atom(reason) -> store_failed(conn, "stack")
     end
   end
 
@@ -64,6 +72,7 @@ defmodule StapelnWeb.StackController do
     else
       {:error, :invalid_id} -> bad_request(conn, "invalid stack id")
       {:error, :not_found} -> not_found(conn)
+      {:error, reason} when is_atom(reason) -> store_failed(conn, "stack")
     end
   end
 
@@ -74,6 +83,7 @@ defmodule StapelnWeb.StackController do
     else
       {:error, :invalid_id} -> bad_request(conn, "invalid stack id")
       {:error, :not_found} -> not_found(conn)
+      {:error, reason} when is_atom(reason) -> store_failed(conn, "stack")
     end
   end
 
@@ -121,6 +131,7 @@ defmodule StapelnWeb.StackController do
     else
       {:error, :invalid_id} -> bad_request(conn, "invalid stack id")
       {:error, :not_found} -> not_found(conn)
+      {:error, reason} when is_atom(reason) -> store_failed(conn, "stack")
       {:error, reason} when is_binary(reason) -> bad_request(conn, reason)
     end
   end
@@ -181,6 +192,7 @@ defmodule StapelnWeb.StackController do
     else
       {:error, :invalid_id} -> bad_request(conn, "invalid stack id")
       {:error, :not_found} -> not_found(conn)
+      {:error, reason} when is_atom(reason) -> store_failed(conn, "stack")
     end
   end
 
@@ -208,6 +220,9 @@ defmodule StapelnWeb.StackController do
 
       {:error, :not_found} ->
         not_found(conn)
+
+      {:error, reason} when is_atom(reason) ->
+        store_failed(conn, "stack")
 
       {:error, :missing_param, field} ->
         bad_request(conn, "missing required parameter: #{field}")

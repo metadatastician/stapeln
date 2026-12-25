@@ -29,7 +29,7 @@ defmodule Stapeln.SecurityScanner do
   """
   @spec scan(map()) :: map()
   def scan(stack) when is_map(stack) do
-    services = Map.get(stack, :services, [])
+    services = services!(stack)
     validation = ValidationEngine.validate(stack)
 
     vulnerabilities = detect_vulnerabilities(services)
@@ -52,6 +52,24 @@ defmodule Stapeln.SecurityScanner do
       exposedPorts: exposed_ports,
       kanrenAnalysis: kanren_result.severity_distribution
     }
+  end
+
+  # Atom-keyed (stored stacks) or string-keyed (design-derived) services. A stack
+  # with neither key, or with services that are not a list of maps, raises: an
+  # unreadable stack must not be scanned as an empty one and graded clean.
+  defp services!(stack) do
+    services =
+      case stack do
+        %{services: s} -> s
+        %{"services" => s} -> s
+        _ -> raise ArgumentError, "security scan: stack has no services key (:services or \"services\")"
+      end
+
+    if is_list(services) and Enum.all?(services, &is_map/1) do
+      services
+    else
+      raise ArgumentError, "security scan: services must be a list of maps"
+    end
   end
 
   # ---------------------------------------------------------------------------

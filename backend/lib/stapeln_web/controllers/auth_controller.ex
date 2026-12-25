@@ -4,11 +4,14 @@
 defmodule StapelnWeb.AuthController do
   use StapelnWeb, :controller
 
+  import StapelnWeb.StoreError
+
   alias Stapeln.Auth
   alias Stapeln.Auth.Token
 
   @doc "POST /api/auth/register"
-  def register(conn, %{"email" => email, "password" => password}) do
+  def register(conn, %{"email" => email, "password" => password})
+      when is_binary(email) and is_binary(password) do
     case Auth.register(email, password) do
       {:ok, token} ->
         conn
@@ -29,6 +32,12 @@ defmodule StapelnWeb.AuthController do
         conn
         |> put_status(:bad_request)
         |> json(%{error: "password must be at least 6 characters"})
+
+      {:error, reason} when is_store_error(reason) ->
+        store_failed(conn, "account")
+
+      {:error, reason} when reason in [:busy, :unavailable] ->
+        try_later(conn)
     end
   end
 
@@ -39,7 +48,8 @@ defmodule StapelnWeb.AuthController do
   end
 
   @doc "POST /api/auth/login"
-  def login(conn, %{"email" => email, "password" => password}) do
+  def login(conn, %{"email" => email, "password" => password})
+      when is_binary(email) and is_binary(password) do
     case Auth.login(email, password) do
       {:ok, token} ->
         text(conn, token)
@@ -48,6 +58,12 @@ defmodule StapelnWeb.AuthController do
         conn
         |> put_status(:unauthorized)
         |> json(%{error: "invalid email or password"})
+
+      {:error, reason} when is_store_error(reason) ->
+        store_failed(conn, "account")
+
+      {:error, reason} when reason in [:busy, :unavailable] ->
+        try_later(conn)
     end
   end
 
@@ -58,7 +74,8 @@ defmodule StapelnWeb.AuthController do
   end
 
   @doc "POST /api/auth/login — returns access + refresh token pair."
-  def login_with_refresh(conn, %{"email" => email, "password" => password}) do
+  def login_with_refresh(conn, %{"email" => email, "password" => password})
+      when is_binary(email) and is_binary(password) do
     case Auth.login(email, password) do
       {:ok, _access_token} ->
         # Generate token pair (access + refresh).
@@ -71,12 +88,21 @@ defmodule StapelnWeb.AuthController do
               expires_in: 604_800
             })
 
+          {:error, reason} when is_store_error(reason) ->
+            store_failed(conn, "account")
+
           _ ->
             conn |> put_status(:unauthorized) |> json(%{error: "invalid credentials"})
         end
 
       {:error, :invalid_credentials} ->
         conn |> put_status(:unauthorized) |> json(%{error: "invalid email or password"})
+
+      {:error, reason} when is_store_error(reason) ->
+        store_failed(conn, "account")
+
+      {:error, reason} when reason in [:busy, :unavailable] ->
+        try_later(conn)
     end
   end
 
@@ -115,11 +141,21 @@ defmodule StapelnWeb.AuthController do
         }
       })
     else
+      {:error, reason} when is_store_error(reason) ->
+        store_failed(conn, "account")
+
       {:error, _} ->
         conn
         |> put_status(:unauthorized)
         |> json(%{error: "invalid or expired token"})
     end
+  end
+
+  # Passwords are checked one at a time; see Stapeln.Auth.Password.
+  defp try_later(conn) do
+    conn
+    |> put_status(:service_unavailable)
+    |> json(%{error: "sign-in is not available right now; please try again shortly"})
   end
 
   defp extract_bearer_token(conn) do

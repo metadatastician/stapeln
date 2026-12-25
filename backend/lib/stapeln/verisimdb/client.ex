@@ -234,18 +234,18 @@ defmodule Stapeln.VeriSimDB.Client do
     with {:ok, base_url} <- verisimdb_url() do
       case get(base_url <> @octad_path <> "?limit=10000") do
         {:ok, %{status: 200, body: body}} ->
-          {:ok, octads} = decode_octad_list(body)
+          with {:ok, octads} <- decode_octad_list(body) do
+            filtered =
+              if collection do
+                Enum.filter(octads, fn o ->
+                  get_in(o, ["metadata", "collection"]) == collection
+                end)
+              else
+                octads
+              end
 
-          filtered =
-            if collection do
-              Enum.filter(octads, fn o ->
-                get_in(o, ["metadata", "collection"]) == collection
-              end)
-            else
-              octads
-            end
-
-          {:ok, filtered}
+            {:ok, filtered}
+          end
 
         {:ok, %{status: status}} ->
           {:error, {:verisimdb_status, status}}

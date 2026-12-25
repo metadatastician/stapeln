@@ -8,11 +8,14 @@ defmodule Stapeln.Auth do
   Tries `Stapeln.DbStore` (VeriSimDB) when available, and falls back to
   in-memory `UserStore` otherwise.
 
-  Passwords are hashed with :crypto.hash/2 (SHA-256). For production,
-  swap to bcrypt/argon2.
+  Passwords are stored as described in `Stapeln.Auth.Password`. A record from an
+  earlier version, or one made with weaker parameters, is replaced at the next
+  successful login.
   """
 
-  alias Stapeln.Auth.{Token, UserStore}
+  require Logger
+
+  alias Stapeln.Auth.{Password, Token, UserStore}
   alias Stapeln.DbStore
 
   @doc "Register a new user. Returns {:ok, token} or {:error, reason}."
@@ -24,51 +27,80 @@ defmodule Stapeln.Auth do
       String.length(email) < 3 -> {:error, :invalid_email}
       String.length(password) < 6 -> {:error, :password_too_short}
       true ->
-        hashed = hash_password(password)
-
-        result =
-          if DbStore.available?() do
-            DbStore.create_user(email, hashed)
-          else
-            UserStore.create(email, hashed)
-          end
-
-        case result do
-          {:ok, user_id} -> {:ok, Token.generate(user_id)}
-          {:error, _} = err -> err
+        with {:ok, hashed} <- Password.hash(password),
+             {:ok, user_id} <- create_user(email, hashed) do
+          {:ok, Token.generate(user_id)}
         end
     end
   end
 
-  @doc "Login with email and password. Returns {:ok, token} or {:error, reason}."
+  defp create_user(email, hashed) do
+    if DbStore.available?() do
+      DbStore.create_user(email, hashed)
+    else
+      UserStore.create(email, hashed)
+    end
+  end
+
+  @doc """
+  Login with email and password. Returns {:ok, token} or {:error, reason}.
+
+  A login that fails takes the time of one password check, whether or not the
+  account exists.
+  """
   @spec login(String.t(), String.t()) :: {:ok, String.t()} | {:error, atom()}
   def login(email, password) when is_binary(email) and is_binary(password) do
-    email = String.downcase(String.trim(email))
+    with {:ok, user} <- find_user(email, password) do
+      case Password.verify(password, user.password_hash) do
+        :ok ->
+          {:ok, Token.generate(user.id)}
 
-    lookup =
-      if DbStore.available?() do
-        DbStore.get_user_by_email(email)
-      else
-        UserStore.get_by_email(email)
-      end
+        :outdated ->
+          replace_record(user, password)
+          {:ok, Token.generate(user.id)}
 
-    case lookup do
-      {:ok, %{id: user_id, password_hash: stored_hash}} ->
-        if Plug.Crypto.secure_compare(hash_password(password), stored_hash) do
-          {:ok, Token.generate(user_id)}
-        else
+        {:error, :mismatch} ->
           {:error, :invalid_credentials}
-        end
 
-      {:error, :not_found} ->
-        # Constant-time comparison to prevent timing attacks
-        _dummy = hash_password(password)
-        {:error, :invalid_credentials}
+        {:error, reason} ->
+          {:error, reason}
+      end
+    end
+  end
+
+  # For an unknown address, the work of a check is done all the same. A store that
+  # fails is not reported as a wrong password, because the account may exist.
+  defp find_user(email, password) do
+    with {:error, :not_found} <- get_user_by_email(email),
+         {:error, :mismatch} <- Password.verify_nobody(password) do
+      {:error, :invalid_credentials}
+    end
+  end
+
+  # The password was right, so the login goes on even if this fails. The next one
+  # tries again.
+  defp replace_record(user, password) do
+    with {:ok, hashed} <- Password.hash(password),
+         :ok <- save_record(user, hashed) do
+      Logger.info("the password record of #{user.id} was brought up to date")
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "the password record of #{user.id} is outdated and could not be replaced (#{reason})"
+        )
+    end
+  end
+
+  defp save_record(user, hashed) do
+    if DbStore.available?() do
+      DbStore.replace_password_hash(user.id, user.password_hash, hashed)
+    else
+      UserStore.replace_password_hash(user.id, user.password_hash, hashed)
     end
   end
 
   @doc "Get user info by ID."
-  @spec get_user(String.t()) :: {:ok, map()} | {:error, :not_found}
+  @spec get_user(String.t()) :: {:ok, map()} | {:error, atom()}
   def get_user(user_id) do
     if DbStore.available?() do
       DbStore.get_user(user_id)
@@ -78,7 +110,7 @@ defmodule Stapeln.Auth do
   end
 
   @doc "Get user info by email address."
-  @spec get_user_by_email(String.t()) :: {:ok, map()} | {:error, :not_found}
+  @spec get_user_by_email(String.t()) :: {:ok, map()} | {:error, atom()}
   def get_user_by_email(email) do
     email = String.downcase(String.trim(email))
     if DbStore.available?() do
@@ -86,9 +118,5 @@ defmodule Stapeln.Auth do
     else
       UserStore.get_by_email(email)
     end
-  end
-
-  defp hash_password(password) do
-    :crypto.hash(:sha256, password) |> Base.encode16(case: :lower)
   end
 end

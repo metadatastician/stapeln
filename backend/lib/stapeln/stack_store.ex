@@ -1,13 +1,22 @@
 # SPDX-License-Identifier: MPL-2.0
 defmodule Stapeln.StackStore do
   @moduledoc """
-  In-memory stack persistence for API operations.
+  Stacks, held in memory and saved to one JSON file.
 
-  All API entrypoints route through `Stapeln.NativeBridge`; this store is the
-  fallback runtime used when a native Zig FFI binary is not configured.
+  All API entrypoints route through `Stapeln.NativeBridge`; this store is used
+  when neither the native program nor VeriSimDB is configured. See
+  `Stapeln.StoreFile` for what happens when the file is damaged or cannot be
+  saved: every function here can return its errors.
+
+  The file is `stacks.json` in the directory described in `Stapeln.DataDir`. To put
+  it elsewhere, set `config :stapeln, stack_store_file: path`, or nil to keep
+  the stacks in memory only.
   """
 
   use GenServer
+
+  alias Stapeln.DataDir
+  alias Stapeln.StoreFile
 
   @type service :: %{optional(atom()) => term()}
   @type stack :: %{
@@ -20,54 +29,58 @@ defmodule Stapeln.StackStore do
           updated_at: DateTime.t()
         }
 
-  @type state :: %{
-          next_id: pos_integer(),
-          stacks: %{optional(pos_integer()) => stack()}
-        }
-
   @name __MODULE__
-  @default_persist_path "/tmp/stapeln-stack-store.json"
+  @empty %{next_id: 1, stacks: %{}}
 
   @spec start_link(term()) :: GenServer.on_start()
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: @name)
   end
 
-  @spec create(map()) :: {:ok, stack()}
+  @spec create(map()) :: {:ok, stack()} | {:error, StoreFile.reason()}
   def create(attrs) when is_map(attrs) do
     GenServer.call(@name, {:create, attrs})
   end
 
-  @spec list() :: [stack()]
+  @spec list() :: {:ok, [stack()]} | {:error, StoreFile.reason()}
   def list do
     GenServer.call(@name, :list)
   end
 
-  @spec get(pos_integer()) :: {:ok, stack()} | {:error, :not_found}
+  @spec get(pos_integer()) :: {:ok, stack()} | {:error, :not_found | StoreFile.reason()}
   def get(id) when is_integer(id) and id > 0 do
     GenServer.call(@name, {:get, id})
   end
 
-  @spec update(pos_integer(), map()) :: {:ok, stack()} | {:error, :not_found}
+  @spec update(pos_integer(), map()) :: {:ok, stack()} | {:error, :not_found | StoreFile.reason()}
   def update(id, attrs) when is_integer(id) and id > 0 and is_map(attrs) do
     GenServer.call(@name, {:update, id, attrs})
   end
 
-  @spec reset!() :: :ok
+  @spec reset!() :: :ok | {:error, StoreFile.reason()}
   def reset! do
     GenServer.call(@name, :reset)
   end
 
   @impl true
   def init(_opts) do
-    persist_path = Application.get_env(:stapeln, :stack_store_file, @default_persist_path)
-    {:ok, load_state(persist_path)}
+    {:ok, StoreFile.open([empty: @empty, decode: &decode/1, encode: &encode/1] ++ location())}
+  end
+
+  defp location do
+    :stapeln |> Application.fetch_env(:stack_store_file) |> DataDir.location("stacks.json")
   end
 
   @impl true
-  def handle_call({:create, attrs}, _from, %{persist_path: persist_path} = state) do
-    id = state.next_id
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
+  def handle_call(request, _from, store) do
+    {reply, store} = StoreFile.run(store, &apply_request(request, &1))
+    {:reply, reply, store}
+  end
+
+  # Each clause takes the current data and returns the reply and the new data.
+
+  defp apply_request({:create, attrs}, %{next_id: id} = data) do
+    now = now()
 
     stack = %{
       id: id,
@@ -79,34 +92,22 @@ defmodule Stapeln.StackStore do
       updated_at: now
     }
 
-    next_state = %{
-      state
-      | next_id: id + 1,
-        stacks: Map.put(state.stacks, id, stack)
-    }
-
-    persist(next_state, persist_path)
-    {:reply, {:ok, stack}, next_state}
+    {{:ok, stack}, %{next_id: id + 1, stacks: Map.put(data.stacks, id, stack)}}
   end
 
-  def handle_call(:list, _from, state) do
-    stacks =
-      state.stacks
-      |> Map.values()
-      |> Enum.sort_by(& &1.id)
-
-    {:reply, stacks, state}
+  defp apply_request(:list, data) do
+    {{:ok, data.stacks |> Map.values() |> Enum.sort_by(& &1.id)}, data}
   end
 
-  def handle_call({:get, id}, _from, state) do
-    case Map.fetch(state.stacks, id) do
-      {:ok, stack} -> {:reply, {:ok, stack}, state}
-      :error -> {:reply, {:error, :not_found}, state}
+  defp apply_request({:get, id}, data) do
+    case Map.fetch(data.stacks, id) do
+      {:ok, stack} -> {{:ok, stack}, data}
+      :error -> {{:error, :not_found}, data}
     end
   end
 
-  def handle_call({:update, id, attrs}, _from, %{persist_path: persist_path} = state) do
-    case Map.fetch(state.stacks, id) do
+  defp apply_request({:update, id, attrs}, data) do
+    case Map.fetch(data.stacks, id) do
       {:ok, stack} ->
         updated =
           stack
@@ -114,22 +115,18 @@ defmodule Stapeln.StackStore do
           |> maybe_put(:description, fetch(attrs, :description))
           |> maybe_put(:design, fetch(attrs, :design))
           |> maybe_put_services(fetch(attrs, :services))
-          |> Map.put(:updated_at, DateTime.utc_now() |> DateTime.truncate(:second))
+          |> Map.put(:updated_at, now())
 
-        next_state = %{state | stacks: Map.put(state.stacks, id, updated)}
-        persist(next_state, persist_path)
-        {:reply, {:ok, updated}, next_state}
+        {{:ok, updated}, put_in(data.stacks[id], updated)}
 
       :error ->
-        {:reply, {:error, :not_found}, state}
+        {{:error, :not_found}, data}
     end
   end
 
-  def handle_call(:reset, _from, %{persist_path: persist_path}) do
-    next_state = %{next_id: 1, stacks: %{}, persist_path: persist_path}
-    persist(next_state, persist_path)
-    {:reply, :ok, next_state}
-  end
+  defp apply_request(:reset, _data), do: {:ok, @empty}
+
+  defp now, do: DateTime.utc_now() |> DateTime.truncate(:second)
 
   defp fetch(attrs, key) do
     Map.get(attrs, key) || Map.get(attrs, Atom.to_string(key))
@@ -166,99 +163,67 @@ defmodule Stapeln.StackStore do
 
   defp normalize_services(_), do: []
 
-  defp load_state(nil) do
-    %{next_id: 1, stacks: %{}, persist_path: nil}
-  end
+  # -- File format -----------------------------------------------------------
 
-  defp load_state(path) do
-    case File.read(path) do
-      {:ok, body} ->
-        case Jason.decode(body) do
-          {:ok, decoded} -> decode_state(decoded, path)
-          _ -> %{next_id: 1, stacks: %{}, persist_path: path}
-        end
-
-      _ ->
-        %{next_id: 1, stacks: %{}, persist_path: path}
-    end
-  end
-
-  defp decode_state(%{"next_id" => next_id, "stacks" => encoded_stacks}, persist_path)
-       when is_integer(next_id) and is_map(encoded_stacks) do
-    stacks =
-      encoded_stacks
-      |> Enum.map(fn {k, stack} ->
-        id =
-          case Integer.parse(k) do
-            {value, ""} -> value
-            _ -> k
-          end
-
-        {id, decode_stack(stack)}
-      end)
-      |> Map.new()
-
-    %{next_id: next_id, stacks: stacks, persist_path: persist_path}
-  end
-
-  defp decode_state(_, persist_path) do
-    %{next_id: 1, stacks: %{}, persist_path: persist_path}
-  end
-
-  defp decode_stack(stack) do
+  defp encode(data) do
     %{
-      id: fetch(stack, :id),
-      name: fetch(stack, :name),
-      description: fetch(stack, :description),
-      services: fetch(stack, :services) || [],
-      design: fetch(stack, :design),
-      created_at: parse_datetime(fetch(stack, :created_at)),
-      updated_at: parse_datetime(fetch(stack, :updated_at))
-    }
-  end
-
-  defp parse_datetime(nil), do: DateTime.utc_now() |> DateTime.truncate(:second)
-  defp parse_datetime(%DateTime{} = dt), do: dt
-
-  defp parse_datetime(value) when is_binary(value) do
-    case DateTime.from_iso8601(value) do
-      {:ok, dt, _offset} -> dt
-      _ -> DateTime.utc_now() |> DateTime.truncate(:second)
-    end
-  end
-
-  defp persist(_state, nil), do: :ok
-
-  defp persist(state, path) do
-    payload = %{
-      next_id: state.next_id,
+      next_id: data.next_id,
       stacks:
-        Map.new(state.stacks, fn {id, stack} ->
+        Map.new(data.stacks, fn {id, stack} ->
           {id,
            %{
-             id: stack.id,
-             name: stack.name,
-             description: stack.description,
-             services: stack.services,
-             design: Map.get(stack, :design),
-             created_at: DateTime.to_iso8601(stack.created_at),
-             updated_at: DateTime.to_iso8601(stack.updated_at)
+             stack
+             | created_at: DateTime.to_iso8601(stack.created_at),
+               updated_at: DateTime.to_iso8601(stack.updated_at)
            }}
         end)
     }
-
-    with :ok <- ensure_parent_dir(path),
-         encoded <- Jason.encode!(payload),
-         :ok <- File.write(path, encoded) do
-      :ok
-    else
-      _ -> :ok
-    end
   end
 
-  defp ensure_parent_dir(path) do
-    path
-    |> Path.dirname()
-    |> File.mkdir_p()
+  defp decode(json) do
+    %{"next_id" => next_id, "stacks" => saved} = StoreFile.only_keys!(json, ~w(next_id stacks))
+    true = is_integer(next_id)
+
+    stacks =
+      Map.new(saved, fn {key, stack} -> {String.to_integer(key), decode_stack(key, stack)} end)
+
+    # An id that is already taken would overwrite that stack.
+    %{next_id: Enum.max([next_id | Enum.map(Map.keys(stacks), &(&1 + 1))]), stacks: stacks}
+  end
+
+  @fields ~w(id name description services design created_at updated_at)
+
+  defp decode_stack(key, stack) do
+    %{"id" => id, "name" => name, "created_at" => created_at, "updated_at" => updated_at} =
+      StoreFile.only_keys!(stack, @fields)
+
+    true = Integer.to_string(id) == key
+
+    %{
+      id: id,
+      name: name,
+      description: stack["description"],
+      services: Enum.map(stack["services"] || [], &decode_service/1),
+      design: stack["design"],
+      created_at: decode_time(created_at),
+      updated_at: decode_time(updated_at)
+    }
+  end
+
+  @service_fields %{
+    "name" => :name,
+    "kind" => :kind,
+    "port" => :port,
+    "depends_on" => :depends_on
+  }
+
+  # Fields this version does not use stay as they are, so saving keeps them.
+  defp decode_service(service) when is_map(service) do
+    Map.new(service, fn {key, value} -> {Map.get(@service_fields, key, key), value} end)
+  end
+
+  defp decode_time(value) do
+    {:ok, time, _offset} = DateTime.from_iso8601(value)
+    time
   end
 end
