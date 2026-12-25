@@ -50,7 +50,7 @@ that disagree, this one is gone. Highlights only:
   https://github.com/metadatastician/stapeln/pull/17[#17]); 8 honest Idris2 ABI proofs; real
   Ed25519/SHA-256 in Zig; six code-generation emitters
 * **Missing:** no persistent database by default (stores are GenServers that save JSON under `/tmp`)
-* **Tests:** 409 executable cases (231 ExUnit · 137 Deno · 41 Zig) + 8 Idris2 proof modules
+* **Tests:** 419 executable cases (241 ExUnit · 137 Deno · 41 Zig) + 8 Idris2 proof modules
 
 This repo focuses on the stapeln app UI.
 The DOM-mounter workstream has been extracted to a separate repo:
