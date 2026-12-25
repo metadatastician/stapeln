@@ -103,15 +103,70 @@ defmodule Stapeln.NativeBridge do
          input <- Jason.encode!(payload),
          {output, 0} <- System.cmd(bin, [Atom.to_string(op), input], stderr_to_stdout: true),
          {:ok, decoded} <- Jason.decode(output) do
-      decode_native(decoded)
+      decode_native(op, decoded)
     else
       _ -> {:error, :native_unavailable}
     end
   end
 
-  defp decode_native(%{"ok" => value}), do: {:ok, value}
-  defp decode_native(%{"error" => reason}) when is_binary(reason), do: {:error, reason}
-  defp decode_native(_), do: {:error, :native_protocol_error}
+  defp decode_native(:list_stacks, %{"ok" => stacks}) when is_list(stacks),
+    do: {:ok, Enum.map(stacks, &decode_stack/1)}
+
+  defp decode_native(:validate_stack, %{"ok" => %{"stack" => stack} = report}) do
+    {:ok,
+     %{
+       score: report["score"],
+       findings: Enum.map(report["findings"], &decode_finding/1),
+       stack: decode_stack(stack)
+     }}
+  end
+
+  defp decode_native(op, %{"ok" => stack})
+       when op in [:create_stack, :get_stack, :update_stack] and is_map(stack),
+       do: {:ok, decode_stack(stack)}
+
+  defp decode_native(_op, %{"error" => reason}) when is_binary(reason), do: {:error, reason}
+  defp decode_native(_op, _reply), do: {:error, :native_protocol_error}
+
+  # The binary replies in JSON. Callers expect the same shape StackStore returns:
+  # atom keys, and DateTime timestamps.
+  defp decode_stack(stack) do
+    %{
+      id: stack["id"],
+      name: stack["name"],
+      description: stack["description"],
+      services: Enum.map(stack["services"] || [], &decode_service/1),
+      design: stack["design"],
+      created_at: decode_time(stack["created_at"]),
+      updated_at: decode_time(stack["updated_at"])
+    }
+  end
+
+  defp decode_service(service) do
+    for key <- [:name, :kind, :port], value = service[Atom.to_string(key)], into: %{} do
+      {key, value}
+    end
+  end
+
+  # ValidationEngine reports severity as an atom, and so must this.
+  defp decode_finding(finding) do
+    %{
+      id: finding["id"],
+      severity: decode_severity(finding["severity"]),
+      message: finding["message"],
+      hint: finding["hint"]
+    }
+  end
+
+  defp decode_severity("low"), do: :low
+  defp decode_severity("medium"), do: :medium
+  defp decode_severity("high"), do: :high
+  defp decode_severity("critical"), do: :critical
+
+  # The binary writes Unix seconds as a string.
+  defp decode_time(value) do
+    value |> String.to_integer() |> DateTime.from_unix!()
+  end
 
   defp native_bin do
     case System.get_env("STAPELN_NATIVE_FFI_BIN") do

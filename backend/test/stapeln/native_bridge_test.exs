@@ -4,6 +4,7 @@ defmodule Stapeln.NativeBridgeTest do
   use ExUnit.Case, async: false
 
   alias Stapeln.NativeBridge
+  alias Stapeln.Stacks
   alias Stapeln.StackStore
 
   # A stand-in for ffi/zig's stapeln_bridge that always gives one answer.
@@ -31,5 +32,43 @@ defmodule Stapeln.NativeBridgeTest do
       assert {:error, unquote(reason)} = NativeBridge.create_stack(%{name: "must not be saved"})
       assert StackStore.list() == before
     end
+  end
+
+  @stack ~s({"id":7,"name":"shop","description":null,) <>
+           ~s("services":[{"name":"api","kind":"web","port":3000},{"name":"job","kind":"worker","port":null}],) <>
+           ~s("created_at":"1798184261","updated_at":"1798184262"})
+
+  @decoded %{
+    id: 7,
+    name: "shop",
+    description: nil,
+    services: [%{name: "api", kind: "web", port: 3000}, %{name: "job", kind: "worker"}],
+    design: nil,
+    created_at: ~U[2026-12-25 07:37:41Z],
+    updated_at: ~U[2026-12-25 07:37:42Z]
+  }
+
+  test "a created stack comes back in the shape every caller reads" do
+    with_native_reply(~s({"ok":#{@stack}}))
+    assert {:ok, @decoded} == Stacks.create(%{name: "shop"})
+  end
+
+  test "fetch, update and list return the same shape" do
+    with_native_reply(~s({"ok":#{@stack}}))
+    assert {:ok, @decoded} == Stacks.fetch(7)
+    assert {:ok, @decoded} == Stacks.update(7, %{name: "shop"})
+
+    with_native_reply(~s({"ok":[#{@stack}]}))
+    assert {:ok, [@decoded]} == Stacks.list()
+  end
+
+  test "a validation report comes back in the shape every caller reads" do
+    finding = ~s({"id":"services.empty","severity":"high","message":"m","hint":"h"})
+    with_native_reply(~s({"ok":{"score":80,"findings":[#{finding}],"stack":#{@stack}}}))
+
+    assert {:ok, report} = Stacks.validate(7)
+    assert report.score == 80
+    assert report.findings == [%{id: "services.empty", severity: :high, message: "m", hint: "h"}]
+    assert report.stack == @decoded
   end
 end
