@@ -4,6 +4,8 @@
 defmodule StapelnWeb.AuthController do
   use StapelnWeb, :controller
 
+  import StapelnWeb.StoreError
+
   alias Stapeln.Auth
   alias Stapeln.Auth.Token
 
@@ -29,6 +31,9 @@ defmodule StapelnWeb.AuthController do
         conn
         |> put_status(:bad_request)
         |> json(%{error: "password must be at least 6 characters"})
+
+      {:error, reason} when is_store_error(reason) ->
+        store_failed(conn, "account")
     end
   end
 
@@ -48,6 +53,9 @@ defmodule StapelnWeb.AuthController do
         conn
         |> put_status(:unauthorized)
         |> json(%{error: "invalid email or password"})
+
+      {:error, reason} when is_store_error(reason) ->
+        store_failed(conn, "account")
     end
   end
 
@@ -71,12 +79,18 @@ defmodule StapelnWeb.AuthController do
               expires_in: 604_800
             })
 
+          {:error, reason} when is_store_error(reason) ->
+            store_failed(conn, "account")
+
           _ ->
             conn |> put_status(:unauthorized) |> json(%{error: "invalid credentials"})
         end
 
       {:error, :invalid_credentials} ->
         conn |> put_status(:unauthorized) |> json(%{error: "invalid email or password"})
+
+      {:error, reason} when is_store_error(reason) ->
+        store_failed(conn, "account")
     end
   end
 
@@ -115,6 +129,9 @@ defmodule StapelnWeb.AuthController do
         }
       })
     else
+      {:error, reason} when is_store_error(reason) ->
+        store_failed(conn, "account")
+
       {:error, _} ->
         conn
         |> put_status(:unauthorized)

@@ -7,12 +7,13 @@ defmodule Stapeln.VeriSimDB do
 
   Records all significant events (stack changes, security scans, gap analyses)
   as immutable audit entries. When a VeriSimDB instance is not available,
-  falls back to a local JSON append-log at /tmp/stapeln-audit.jsonl.
+  falls back to a local JSON append-log, `audit.jsonl` in the directory described
+  in `Stapeln.DataDir`.
   """
 
+  alias Stapeln.DataDir
+  alias Stapeln.StoreFile
   alias Stapeln.VeriSimDB.Client
-
-  @audit_log_path "/tmp/stapeln-audit.jsonl"
 
   @type event_type ::
           :stack_created
@@ -86,7 +87,7 @@ defmodule Stapeln.VeriSimDB do
   defp write_to_local_log(entry) do
     log_path = audit_log_path()
 
-    with :ok <- ensure_parent_dir(log_path),
+    with :ok <- StoreFile.make_directory(Path.dirname(log_path)),
          line <- Jason.encode!(serialise_entry(entry)),
          :ok <- File.write(log_path, line <> "\n", [:append, :utf8]) do
       :ok
@@ -170,11 +171,27 @@ defmodule Stapeln.VeriSimDB do
     }
   end
 
-  defp audit_log_path do
-    Application.get_env(:stapeln, :verisimdb_audit_log, @audit_log_path)
+  @doc """
+  Where the local log is, moving in one left by a version that used `/tmp`.
+
+  It is moved whatever it holds, because reading skips lines it cannot use. If it
+  cannot be moved, the log goes on where it is, so it stays in one piece.
+  """
+  @spec audit_log_path() :: Path.t()
+  def audit_log_path do
+    case Application.fetch_env(:stapeln, :verisimdb_audit_log) do
+      {:ok, configured} -> configured
+      :error -> default_audit_log_path()
+    end
   end
 
-  defp ensure_parent_dir(path) do
-    path |> Path.dirname() |> File.mkdir_p()
+  defp default_audit_log_path do
+    path = DataDir.path("audit.jsonl")
+    old = DataDir.old_path("audit.jsonl")
+
+    case StoreFile.move_in(path, old, fn _contents -> :ok end) do
+      {:error, _reason} -> old
+      _moved_or_nothing_to_move -> path
+    end
   end
 end

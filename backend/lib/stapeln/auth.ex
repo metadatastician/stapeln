@@ -64,11 +64,15 @@ defmodule Stapeln.Auth do
         # Constant-time comparison to prevent timing attacks
         _dummy = hash_password(password)
         {:error, :invalid_credentials}
+
+      # The account may well exist. Do not report a wrong password.
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
   @doc "Get user info by ID."
-  @spec get_user(String.t()) :: {:ok, map()} | {:error, :not_found}
+  @spec get_user(String.t()) :: {:ok, map()} | {:error, atom()}
   def get_user(user_id) do
     if DbStore.available?() do
       DbStore.get_user(user_id)
@@ -78,7 +82,7 @@ defmodule Stapeln.Auth do
   end
 
   @doc "Get user info by email address."
-  @spec get_user_by_email(String.t()) :: {:ok, map()} | {:error, :not_found}
+  @spec get_user_by_email(String.t()) :: {:ok, map()} | {:error, atom()}
   def get_user_by_email(email) do
     email = String.downcase(String.trim(email))
     if DbStore.available?() do

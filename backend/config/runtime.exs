@@ -21,6 +21,15 @@ if System.get_env("PHX_SERVER") do
   config :stapeln, StapelnWeb.Endpoint, server: true
 end
 
+# Where stacks, pipelines, accounts, settings and the audit log are saved. The
+# default is the user's application data directory; see Stapeln.DataDir. Tests
+# never use it: config/test.exs keeps them away from real data.
+data_dir = System.get_env("STAPELN_DATA_DIR", "")
+
+if config_env() != :test and data_dir != "" do
+  config :stapeln, :data_dir, Path.expand(data_dir)
+end
+
 config :stapeln, StapelnWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4010"))]
 

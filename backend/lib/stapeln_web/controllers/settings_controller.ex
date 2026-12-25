@@ -4,12 +4,16 @@
 defmodule StapelnWeb.SettingsController do
   use StapelnWeb, :controller
 
+  import StapelnWeb.StoreError
+
   alias Stapeln.SettingsStore
 
   @doc "GET /api/settings"
   def show(conn, _params) do
-    settings = SettingsStore.get()
-    json(conn, %{data: settings})
+    case SettingsStore.get() do
+      {:ok, settings} -> json(conn, %{data: settings})
+      {:error, reason} when is_store_error(reason) -> store_failed(conn, "settings")
+    end
   end
 
   @doc "PUT /api/settings"
@@ -24,6 +28,9 @@ defmodule StapelnWeb.SettingsController do
     case SettingsStore.update(settings) do
       {:ok, updated} ->
         json(conn, %{data: updated})
+
+      {:error, reason} when is_store_error(reason) ->
+        store_failed(conn, "settings")
 
       {:error, reason} ->
         conn

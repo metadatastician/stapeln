@@ -4,6 +4,8 @@
 defmodule StapelnWeb.PipelineController do
   use StapelnWeb, :controller
 
+  import StapelnWeb.StoreError
+
   alias Stapeln.PipelineEngine
   alias Stapeln.PipelineCodegen
   alias Stapeln.VeriSimDB
@@ -184,6 +186,9 @@ defmodule StapelnWeb.PipelineController do
           |> put_status(:created)
           |> json(%{data: saved})
 
+        {:error, reason} when is_store_error(reason) ->
+          store_failed(conn, "pipeline")
+
         {:error, reason} ->
           bad_request(conn, "failed to save pipeline: #{inspect(reason)}")
       end
@@ -206,6 +211,7 @@ defmodule StapelnWeb.PipelineController do
     else
       {:error, :invalid_id} -> bad_request(conn, "invalid pipeline id")
       {:error, :not_found} -> not_found(conn)
+      {:error, reason} when is_store_error(reason) -> store_failed(conn, "pipeline")
     end
   end
 
@@ -239,6 +245,9 @@ defmodule StapelnWeb.PipelineController do
           {:error, :not_found} ->
             not_found(conn)
 
+          {:error, reason} when is_store_error(reason) ->
+            store_failed(conn, "pipeline")
+
           {:error, reason} ->
             bad_request(conn, "failed to update pipeline: #{inspect(reason)}")
         end
@@ -265,6 +274,7 @@ defmodule StapelnWeb.PipelineController do
     else
       {:error, :invalid_id} -> bad_request(conn, "invalid pipeline id")
       {:error, :not_found} -> not_found(conn)
+      {:error, reason} when is_store_error(reason) -> store_failed(conn, "pipeline")
     end
   end
 
