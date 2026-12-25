@@ -18,9 +18,10 @@ const Stack = struct {
     updated_at: []const u8,
 };
 
+/// No defaults: a file without both fields is not a store, so it is refused.
 const Store = struct {
-    next_id: u64 = 1,
-    stacks: []Stack = &[_]Stack{},
+    next_id: u64,
+    stacks: []Stack,
 };
 
 const ServiceInput = struct {
@@ -83,7 +84,12 @@ pub fn main() !void {
     const payload_json = args[2];
 
     const store_path = std.process.getEnvVarOwned(allocator, "STAPELN_NATIVE_STORE") catch "/tmp/stapeln-native-store.json";
-    var store = try readStore(allocator, store_path);
+    var store = readStore(allocator, store_path) catch |err| switch (err) {
+        error.StoreUnreadable => {
+            try writeError("store_unreadable");
+            return;
+        },
+    };
 
     if (std.mem.eql(u8, op, "list_stacks")) {
         _ = parsePayload(EmptyPayload, allocator, payload_json) catch {
@@ -116,7 +122,10 @@ pub fn main() !void {
         store.stacks = try appendStack(allocator, store.stacks, stack);
         store.next_id = new_id + 1;
 
-        try writeStore(allocator, store_path, store);
+        writeStore(allocator, store_path, store) catch {
+            try writeError("store_write_failed");
+            return;
+        };
         try writeOk(.{ .ok = stack });
         return;
     }
@@ -164,7 +173,10 @@ pub fn main() !void {
         current.updated_at = try nowTimestamp(allocator);
         store.stacks[index] = current;
 
-        try writeStore(allocator, store_path, store);
+        writeStore(allocator, store_path, store) catch {
+            try writeError("store_write_failed");
+            return;
+        };
         try writeOk(.{ .ok = current });
         return;
     }
@@ -236,36 +248,46 @@ fn findStackIndex(stacks: []Stack, id: u64) ?usize {
     return null;
 }
 
+/// Loads the store. Only a missing file means "no stacks yet". A file that is
+/// there but cannot be read or parsed is refused, because treating it as empty
+/// would let the next write replace the user's data.
 fn readStore(allocator: std.mem.Allocator, store_path: []const u8) !Store {
     const file = std.fs.cwd().openFile(store_path, .{}) catch |err| switch (err) {
-        error.FileNotFound => return .{},
-        else => return .{},
+        error.FileNotFound => return .{ .next_id = 1, .stacks = &.{} },
+        else => return error.StoreUnreadable,
     };
     defer file.close();
 
-    const data = try file.readToEndAlloc(allocator, 4 * 1024 * 1024);
-    if (data.len == 0) {
-        return .{};
-    }
+    const data = file.readToEndAlloc(allocator, 4 * 1024 * 1024) catch return error.StoreUnreadable;
 
-    const parsed = std.json.parseFromSlice(Store, allocator, data, .{ .ignore_unknown_fields = true }) catch {
-        return .{};
-    };
+    const parsed = std.json.parseFromSlice(Store, allocator, data, .{ .ignore_unknown_fields = true }) catch
+        return error.StoreUnreadable;
 
     return parsed.value;
 }
 
+/// Writes a temporary file beside the store, then renames it into place, so an
+/// interrupted write leaves the previous store intact.
 fn writeStore(allocator: std.mem.Allocator, store_path: []const u8, store: Store) !void {
-    const parent = std.fs.path.dirname(store_path);
-    if (parent) |parent_dir| {
-        std.fs.cwd().makePath(parent_dir) catch {};
-    }
-
     const data = try std.json.Stringify.valueAlloc(allocator, store, .{});
-    const file = try std.fs.cwd().createFile(store_path, .{ .truncate = true });
-    defer file.close();
 
-    try file.writeAll(data);
+    const mode = if (std.fs.cwd().statFile(store_path)) |stat| stat.mode else |err| switch (err) {
+        error.FileNotFound => std.fs.File.default_mode,
+        else => return err,
+    };
+
+    var buffer: [4096]u8 = undefined;
+    var atomic = try std.fs.cwd().atomicFile(store_path, .{
+        .mode = mode,
+        .make_path = true,
+        .write_buffer = &buffer,
+    });
+    defer atomic.deinit();
+
+    try atomic.file_writer.interface.writeAll(data);
+    try atomic.flush();
+    try atomic.file_writer.file.sync();
+    try atomic.renameIntoPlace();
 }
 
 fn writeOk(value: anytype) !void {
@@ -386,4 +408,92 @@ test "duplicate names, duplicate ports and bad ports are each reported" {
     // Two invalid ports (20 each), one duplicate name (20), one duplicate port (10).
     try std.testing.expectEqual(@as(usize, 4), report.findings.len);
     try std.testing.expectEqual(@as(i32, 30), report.score);
+}
+
+const StoreFixture = struct {
+    tmp: std.testing.TmpDir,
+    arena: std.heap.ArenaAllocator,
+    path: []const u8,
+
+    fn init() !StoreFixture {
+        var tmp = std.testing.tmpDir(.{});
+        errdefer tmp.cleanup();
+        var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+        errdefer arena.deinit();
+        const dir = try tmp.dir.realpathAlloc(arena.allocator(), ".");
+        const path = try std.fs.path.join(arena.allocator(), &.{ dir, "store.json" });
+        return .{ .tmp = tmp, .arena = arena, .path = path };
+    }
+
+    fn deinit(self: *StoreFixture) void {
+        self.arena.deinit();
+        self.tmp.cleanup();
+    }
+
+    /// The contents must be refused by readStore and still be there afterwards.
+    fn expectRefused(self: *StoreFixture, contents: []const u8) !void {
+        try self.tmp.dir.writeFile(.{ .sub_path = "store.json", .data = contents });
+        try std.testing.expectError(error.StoreUnreadable, readStore(self.arena.allocator(), self.path));
+        const after = try self.tmp.dir.readFileAlloc(self.arena.allocator(), "store.json", 4096);
+        try std.testing.expectEqualStrings(contents, after);
+    }
+};
+
+test "store: a missing file is an empty store" {
+    var fixture = try StoreFixture.init();
+    defer fixture.deinit();
+    const store = try readStore(fixture.arena.allocator(), fixture.path);
+    try std.testing.expectEqual(@as(u64, 1), store.next_id);
+    try std.testing.expectEqual(@as(usize, 0), store.stacks.len);
+}
+
+test "store: a corrupt file is refused" {
+    var fixture = try StoreFixture.init();
+    defer fixture.deinit();
+    try fixture.expectRefused("not json at all");
+    // Valid JSON that is not a store must not be taken for an empty one.
+    try fixture.expectRefused("{\"other\":true}");
+}
+
+test "store: a truncated file is refused" {
+    var fixture = try StoreFixture.init();
+    defer fixture.deinit();
+    try fixture.expectRefused("{\"next_id\":2,\"stacks\":[{\"id\":1,\"na");
+    try fixture.expectRefused("");
+}
+
+test "store: an unreadable file is refused" {
+    var fixture = try StoreFixture.init();
+    defer fixture.deinit();
+    // A link to itself cannot be opened by any user, root included.
+    try fixture.tmp.dir.symLink("store.json", "store.json", .{});
+    try std.testing.expectError(error.StoreUnreadable, readStore(fixture.arena.allocator(), fixture.path));
+}
+
+test "store: a write replaces the file, keeps its mode and leaves no temporary file" {
+    var fixture = try StoreFixture.init();
+    defer fixture.deinit();
+    const allocator = fixture.arena.allocator();
+
+    const original = try fixture.tmp.dir.createFile("store.json", .{ .mode = 0o600 });
+    try original.writeAll("{\"next_id\":1,\"stacks\":[]}");
+    const inode = (try original.stat()).inode;
+    original.close();
+
+    var stacks = [_]Stack{.{ .id = 1, .name = "kept", .created_at = "0", .updated_at = "0" }};
+    try writeStore(allocator, fixture.path, .{ .next_id = 2, .stacks = &stacks });
+
+    const store = try readStore(allocator, fixture.path);
+    try std.testing.expectEqualStrings("kept", store.stacks[0].name);
+
+    const stat = try fixture.tmp.dir.statFile("store.json");
+    try std.testing.expect(stat.inode != inode); // renamed over, not truncated
+    try std.testing.expectEqual(@as(std.fs.File.Mode, 0o600), stat.mode & 0o777);
+
+    var dir = try std.fs.cwd().openDir(std.fs.path.dirname(fixture.path).?, .{ .iterate = true });
+    defer dir.close();
+    var entries = dir.iterate();
+    var count: usize = 0;
+    while (try entries.next()) |_| count += 1;
+    try std.testing.expectEqual(@as(usize, 1), count);
 }

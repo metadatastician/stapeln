@@ -86,9 +86,14 @@ defmodule Stapeln.NativeBridge do
     {:ok, SupplyChainAnalyzer.analyze(pipeline)}
   end
 
+  # The binary could not read or save its own store. Falling back would write the
+  # stack somewhere else and report success, so the caller gets the error.
+  @store_errors ["store_unreadable", "store_write_failed"]
+
   defp dispatch(op, payload) do
     case call_native(op, payload) do
       {:ok, _value} = ok -> ok
+      {:error, reason} when reason in @store_errors -> {:error, reason}
       _ -> call_fallback(op, payload)
     end
   end

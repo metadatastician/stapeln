@@ -89,7 +89,7 @@ tests that ran and passed, not grep matches.
 | Suite | Cases | Command
 
 | Elixir ExUnit
-| *226*
+| *228*
 | `cd backend && mix test`
 
 | Deno / JS
@@ -98,8 +98,8 @@ tests that ran and passed, not grep matches.
   `deno install --frozen` in `frontend/`
 
 | Zig
-| 36
-| `zig build test` with Zig 0.15.2: 15 in `ffi/zig`, 21 in `dom-mounter/ffi/zig`.
+| 41
+| `zig build test` with Zig 0.15.2: 20 in `ffi/zig`, 21 in `dom-mounter/ffi/zig`.
   `verified-container-spec/ffi/zig` is an unfilled template and does not build
 
 | Idris2
@@ -174,7 +174,7 @@ exemplar — it type-checks, compiles, and carries no retained-ReScript block.
 
 | Backend Tests
 | PASS
-| 226 ExUnit tests; gates PRs
+| 228 ExUnit tests; gates PRs
 
 | E2E and Property Tests
 | PASS
