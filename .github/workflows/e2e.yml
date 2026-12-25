@@ -1,6 +1,3 @@
-        # No fallback: these tests model the lifecycle in memory and never call
-        # Podman, so a failure here is a real failure.
-        run: deno test tests/e2e/ --allow-all --no-check
 # SPDX-License-Identifier: MPL-2.0
 # This workflow is managed by gh actions-lock.
 name: E2E and Property Tests
@@ -22,7 +19,9 @@ jobs:
       - uses: denoland/setup-deno@v2.0.5  # NOSONAR — pin authority is .github/workflows/actions.lock (sha1-22d081ff2d3a40755e97629de92e3bcbfa7cf2ed)
         with: { deno-version: v2.x }
       - name: Run E2E tests
-        run: deno test tests/e2e/ --allow-all --no-check 2>&1 || echo "::warning::E2E tests require Podman — skipping in CI (run locally with \`just e2e\`)"
+        # No fallback: these tests model the lifecycle in memory and never call
+        # Podman, so a failure here is a real failure.
+        run: deno test tests/e2e/ --allow-all --no-check
   property:
     name: Property tests
     runs-on: ubuntu-latest
