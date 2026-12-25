@@ -261,7 +261,7 @@ fn writeStore(allocator: std.mem.Allocator, store_path: []const u8, store: Store
         std.fs.cwd().makePath(parent_dir) catch {};
     }
 
-    const data = try std.json.stringifyAlloc(allocator, store, .{});
+    const data = try std.json.Stringify.valueAlloc(allocator, store, .{});
     const file = try std.fs.cwd().createFile(store_path, .{ .truncate = true });
     defer file.close();
 
@@ -269,8 +269,10 @@ fn writeStore(allocator: std.mem.Allocator, store_path: []const u8, store: Store
 }
 
 fn writeOk(value: anytype) !void {
-    const stdout = std.io.getStdOut().writer();
-    try std.json.stringify(value, .{}, stdout);
+    var buffer: [4096]u8 = undefined;
+    var stdout = std.fs.File.stdout().writer(&buffer);
+    try std.json.Stringify.value(value, .{}, &stdout.interface);
+    try stdout.interface.flush();
 }
 
 fn writeError(reason: []const u8) !void {
@@ -278,11 +280,11 @@ fn writeError(reason: []const u8) !void {
 }
 
 fn validateStack(allocator: std.mem.Allocator, stack: Stack) !ValidationResult {
-    var findings = std.ArrayList(Finding).init(allocator);
+    var findings: std.ArrayList(Finding) = .empty;
     var penalty: i32 = 0;
 
     if (stack.services.len == 0) {
-        try findings.append(Finding{
+        try findings.append(allocator, Finding{
             .id = "services.empty",
             .severity = "high",
             .message = "Stack has no services configured.",
@@ -293,7 +295,7 @@ fn validateStack(allocator: std.mem.Allocator, stack: Stack) !ValidationResult {
 
     for (stack.services, 0..) |service, index| {
         if (std.mem.eql(u8, service.kind, "") or std.mem.eql(u8, service.kind, "unknown")) {
-            try findings.append(Finding{
+            try findings.append(allocator, Finding{
                 .id = try std.fmt.allocPrint(allocator, "services.kind_missing.{d}", .{index + 1}),
                 .severity = "medium",
                 .message = try std.fmt.allocPrint(allocator, "Service #{d} has no kind.", .{index + 1}),
@@ -304,7 +306,7 @@ fn validateStack(allocator: std.mem.Allocator, stack: Stack) !ValidationResult {
 
         if (service.port) |port| {
             if (port < 1 or port > 65535) {
-                try findings.append(Finding{
+                try findings.append(allocator, Finding{
                     .id = try std.fmt.allocPrint(allocator, "services.invalid_port.{d}", .{index + 1}),
                     .severity = "high",
                     .message = try std.fmt.allocPrint(allocator, "Service #{d} has invalid port {d}.", .{ index + 1, port }),
@@ -321,7 +323,7 @@ fn validateStack(allocator: std.mem.Allocator, stack: Stack) !ValidationResult {
             const right = stack.services[right_idx];
 
             if (std.mem.eql(u8, left.name, right.name)) {
-                try findings.append(Finding{
+                try findings.append(allocator, Finding{
                     .id = try std.fmt.allocPrint(allocator, "services.duplicate_name.{s}", .{left.name}),
                     .severity = "high",
                     .message = try std.fmt.allocPrint(allocator, "Service name `{s}` appears multiple times.", .{left.name}),
@@ -331,7 +333,7 @@ fn validateStack(allocator: std.mem.Allocator, stack: Stack) !ValidationResult {
             }
 
             if (left.port != null and right.port != null and left.port.? == right.port.?) {
-                try findings.append(Finding{
+                try findings.append(allocator, Finding{
                     .id = try std.fmt.allocPrint(allocator, "services.duplicate_port.{d}", .{left.port.?}),
                     .severity = "medium",
                     .message = try std.fmt.allocPrint(allocator, "Multiple services use port {d}.", .{left.port.?}),
@@ -347,7 +349,41 @@ fn validateStack(allocator: std.mem.Allocator, stack: Stack) !ValidationResult {
 
     return ValidationResult{
         .score = score,
-        .findings = try findings.toOwnedSlice(),
+        .findings = try findings.toOwnedSlice(allocator),
         .stack = stack,
     };
+}
+
+test "an empty stack is reported and loses 20 points" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    const report = try validateStack(arena.allocator(), .{
+        .id = 1,
+        .name = "empty",
+        .created_at = "0",
+        .updated_at = "0",
+    });
+    try std.testing.expectEqual(@as(i32, 80), report.score);
+    try std.testing.expectEqualStrings("services.empty", report.findings[0].id);
+}
+
+test "duplicate names, duplicate ports and bad ports are each reported" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+
+    var services = [_]Service{
+        .{ .name = "api", .kind = "web", .port = 70000 },
+        .{ .name = "api", .kind = "web", .port = 70000 },
+    };
+    const report = try validateStack(arena.allocator(), .{
+        .id = 1,
+        .name = "clash",
+        .services = &services,
+        .created_at = "0",
+        .updated_at = "0",
+    });
+    // Two invalid ports (20 each), one duplicate name (20), one duplicate port (10).
+    try std.testing.expectEqual(@as(usize, 4), report.findings.len);
+    try std.testing.expectEqual(@as(i32, 30), report.score);
 }
