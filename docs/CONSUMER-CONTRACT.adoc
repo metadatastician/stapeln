@@ -47,6 +47,8 @@ paths resolved. `--report-only` runs the gate and writes just the report.
 * `Stapeln.ValidationEngine` raises a `high` or `critical` finding: empty
   stack, duplicate service name, port conflict, invalid port, dependency
   cycle, dangerous mount, hard-coded secret.
+* `Stapeln.SecurityScanner` raises a `critical` vulnerability (for example a
+  database on its default port).
 * A template token has no source, or the emitted `stack.lock` fails
   `Stapeln.StackLockCheck` against the design bytes shipped beside it.
 
@@ -70,7 +72,7 @@ built, scanned, signed or run, and no part is verified: `stack.lock` carries
 | Claim | Evidence
 
 | `Stapeln.Contract.compile/2`: accept, emit, re-read from disk, check digests
-| `mix test test/stapeln/contract_test.exs`: 9 tests, 0 failures
+| `mix test test/stapeln/contract_test.exs`: 13 tests, 0 failures
 
 | Refusal: port conflict, dependency cycle, empty canvas, non-design, missing provenance
 | same run; each asserts no files and the blocking id
@@ -79,7 +81,7 @@ built, scanned, signed or run, and no part is verified: `stack.lock` carries
 | run by hand from a scratch directory: exit 0 with 11 files + report; exit 1 with the report only
 
 | Whole backend suite after the change
-| `mix test`: 235 tests, 0 failures (Elixir 1.17.3, OTP 25)
+| `mix test`: 239 tests, 0 failures (Elixir 1.17.3, OTP 25)
 |===
 
 == Defects this path found
@@ -104,11 +106,12 @@ built, scanned, signed or run, and no part is verified: `stack.lock` carries
 
 * *No standalone binary.* A consumer needs Elixir >= 1.15 and a stapeln
   checkout. Nothing publishes an escript, a container image or a release.
-* *The security scanner is not in the gate.* `Stapeln.SecurityScanner` reads
-  atom-keyed services (`Map.get(stack, :services, [])`); a design-derived
-  stack is string-keyed, so it would scan nothing and grade it clean. It was
-  left out rather than wired to a check that cannot fail. Fix the accessor
-  first.
+* *The security scanner blocks on `critical` only.* It now reads string-keyed
+  services and raises on a stack it cannot read (before, it scanned a
+  design-derived stack as empty and graded it clean). Its `high`
+  root-container finding fires for every design component, because the design
+  schema cannot state a user, so it is reported with `blocks: false` rather
+  than refusing every design.
 * *A design component carries only id, type and port.* Image, user, mounts,
   environment and resource limits are not in the design schema, so the
   mount and secret rules can only fire on the legacy `services` shape. The

@@ -122,3 +122,41 @@ defmodule Stapeln.ContractTest do
     assert reason =~ "email"
   end
 end
+
+defmodule Stapeln.ContractSecurityScanTest do
+  use ExUnit.Case, async: true
+
+  alias Stapeln.{Contract, SecurityScanner}
+
+  @required [author: "A. Author", email: "a@example.org", license: "MPL-2.0", owner: "acme"]
+  @good Path.expand("../../../examples/consumer/rsr-template-repo/stapeln.design.json", __DIR__)
+
+  defp design, do: @good |> File.read!() |> Jason.decode!()
+
+  test "the scanner reads string-keyed, design-derived services" do
+    report = SecurityScanner.scan(%{"services" => [%{"name" => "db", "kind" => "postgres", "port" => 5432}]})
+    assert Enum.any?(report.vulnerabilities, &(&1.severity == "critical"))
+  end
+
+  test "the scanner raises on a stack it cannot read" do
+    assert_raise ArgumentError, fn -> SecurityScanner.scan(%{"hello" => "world"}) end
+    assert_raise ArgumentError, fn -> SecurityScanner.scan(%{"services" => "nope"}) end
+  end
+
+  test "an insecure design is refused: an exposed database" do
+    insecure =
+      put_in(design(), ["canvas", "components"], [
+        %{"id" => "db", "type" => "postgres", "config" => %{"port" => "5432"}}
+      ])
+      |> put_in(["canvas", "connections"], [])
+
+    assert {:refused, report} = Contract.compile(insecure, @required)
+    assert Enum.any?(report["blocking"], &String.starts_with?(&1, "security."))
+    assert report["files"] == []
+  end
+
+  test "a clean design passes, with the scan recorded as run" do
+    assert {:ok, _files, report} = Contract.compile(design(), @required)
+    assert "security_scan.no_critical" in report["checks"]
+  end
+end

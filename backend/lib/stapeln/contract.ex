@@ -24,7 +24,7 @@ defmodule Stapeln.Contract do
   The report says so in `not_checked` rather than leaving it to be inferred.
   """
 
-  alias Stapeln.{BundleCodegen, Design, StackLockCheck, ValidationEngine}
+  alias Stapeln.{BundleCodegen, Design, SecurityScanner, StackLockCheck, ValidationEngine}
 
   @report_schema 1
   @report_file "stapeln.report.json"
@@ -81,13 +81,34 @@ defmodule Stapeln.Contract do
   end
 
   defp gate(stack, opts) do
-    %{findings: findings} = ValidationEngine.validate(stack)
+    %{findings: validation} = ValidationEngine.validate(stack)
+    findings = validation ++ scanner_findings(stack)
 
     if Enum.any?(findings, &(&1.severity in @blocking)) do
       {:refused, refusal(findings)}
     else
       emit(stack, findings, opts)
     end
+  end
+
+  # The scanner blocks on `critical` only. Its `high` root-container finding
+  # fires for every design-derived service, because a design component cannot
+  # state a user; blocking on it would refuse every design. It is reported.
+  defp scanner_findings(stack) do
+    stack
+    |> SecurityScanner.scan()
+    |> Map.fetch!(:vulnerabilities)
+    |> Enum.map(fn vuln ->
+      severity = to_string(vuln.severity)
+
+      %{
+        id: "security." <> to_string(Map.get(vuln, :id, "finding")),
+        severity: if(severity == "critical", do: :critical, else: :scan_advisory),
+        scanner_severity: severity,
+        message: to_string(Map.get(vuln, :title, "")),
+        hint: to_string(Map.get(vuln, :description, ""))
+      }
+    end)
   end
 
   defp emit(stack, findings, opts) do
@@ -130,7 +151,7 @@ defmodule Stapeln.Contract do
         findings |> Enum.filter(&(&1.severity in @blocking)) |> Enum.map(& &1.id) |> Enum.sort(),
       "checks" =>
         if(verdict == "accepted",
-          do: ["design.shape", "validation.no_blocking_finding", "bundle.no_placeholder", "bundle.toml_decodes", "stack_lock.structure", "stack_lock.design_sha256"],
+          do: ["design.shape", "validation.no_blocking_finding", "security_scan.no_critical", "bundle.no_placeholder", "bundle.toml_decodes", "stack_lock.structure", "stack_lock.design_sha256"],
           else: []
         ),
       "files" =>
@@ -144,7 +165,8 @@ defmodule Stapeln.Contract do
   defp finding(f) do
     %{
       "id" => f.id,
-      "severity" => Atom.to_string(f.severity),
+      "severity" => Map.get(f, :scanner_severity, Atom.to_string(f.severity)),
+      "blocks" => f.severity in @blocking,
       "message" => f.message,
       "hint" => Map.get(f, :hint, "")
     }
