@@ -1,19 +1,18 @@
 # SPDX-License-Identifier: MPL-2.0
-# Stapeln.PipelineStore - In-memory persistence for assembly pipelines.
-#
-# Mirrors the GenServer pattern from StackStore. Persists to a JSONL file
-# so pipeline data survives restarts.
-
 defmodule Stapeln.PipelineStore do
   @moduledoc """
-  In-memory pipeline persistence with file-backed durability.
+  Saved assembly pipelines, held in memory and saved to one JSON file.
 
-  Provides CRUD operations for saved assembly pipelines. Data is held in a
-  GenServer and persisted to a JSON file at `/tmp/stapeln-pipeline-store.json`
-  (configurable via `:stapeln, :pipeline_store_file`).
+  See `Stapeln.StoreFile` for what happens when the file is damaged or cannot be
+  saved: every function here can return its errors.
+
+  Set the file with `config :stapeln, pipeline_store_file: path`, or nil to keep
+  the pipelines in memory only.
   """
 
   use GenServer
+
+  alias Stapeln.StoreFile
 
   @type pipeline_record :: %{
           id: pos_integer(),
@@ -27,6 +26,7 @@ defmodule Stapeln.PipelineStore do
 
   @name __MODULE__
   @default_persist_path "/tmp/stapeln-pipeline-store.json"
+  @empty %{next_id: 1, pipelines: %{}}
 
   # ---------------------------------------------------------------------------
   # Client API
@@ -37,32 +37,35 @@ defmodule Stapeln.PipelineStore do
     GenServer.start_link(__MODULE__, opts, name: @name)
   end
 
-  @spec create(map()) :: {:ok, pipeline_record()}
+  @spec create(map()) :: {:ok, pipeline_record()} | {:error, StoreFile.reason()}
   def create(attrs) when is_map(attrs) do
     GenServer.call(@name, {:create, attrs})
   end
 
-  @spec list() :: [pipeline_record()]
+  @spec list() :: {:ok, [pipeline_record()]} | {:error, StoreFile.reason()}
   def list do
     GenServer.call(@name, :list)
   end
 
-  @spec get(pos_integer()) :: {:ok, pipeline_record()} | {:error, :not_found}
+  @spec get(pos_integer()) ::
+          {:ok, pipeline_record()} | {:error, :not_found | StoreFile.reason()}
   def get(id) when is_integer(id) and id > 0 do
     GenServer.call(@name, {:get, id})
   end
 
-  @spec update(pos_integer(), map()) :: {:ok, pipeline_record()} | {:error, :not_found}
+  @spec update(pos_integer(), map()) ::
+          {:ok, pipeline_record()} | {:error, :not_found | StoreFile.reason()}
   def update(id, attrs) when is_integer(id) and id > 0 and is_map(attrs) do
     GenServer.call(@name, {:update, id, attrs})
   end
 
-  @spec delete(pos_integer()) :: {:ok, pipeline_record()} | {:error, :not_found}
+  @spec delete(pos_integer()) ::
+          {:ok, pipeline_record()} | {:error, :not_found | StoreFile.reason()}
   def delete(id) when is_integer(id) and id > 0 do
     GenServer.call(@name, {:delete, id})
   end
 
-  @spec reset!() :: :ok
+  @spec reset!() :: :ok | {:error, StoreFile.reason()}
   def reset! do
     GenServer.call(@name, :reset)
   end
@@ -73,14 +76,20 @@ defmodule Stapeln.PipelineStore do
 
   @impl true
   def init(_opts) do
-    persist_path = Application.get_env(:stapeln, :pipeline_store_file, @default_persist_path)
-    {:ok, load_state(persist_path)}
+    path = Application.get_env(:stapeln, :pipeline_store_file, @default_persist_path)
+    {:ok, StoreFile.open(path: path, empty: @empty, decode: &decode/1, encode: & &1)}
   end
 
   @impl true
-  def handle_call({:create, attrs}, _from, %{persist_path: persist_path} = state) do
-    id = state.next_id
-    now = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+  def handle_call(request, _from, store) do
+    {reply, store} = StoreFile.run(store, &apply_request(request, &1))
+    {:reply, reply, store}
+  end
+
+  # Each clause takes the current data and returns the reply and the new data.
+
+  defp apply_request({:create, attrs}, %{next_id: id} = data) do
+    now = now()
 
     record = %{
       id: id,
@@ -92,75 +101,46 @@ defmodule Stapeln.PipelineStore do
       updated_at: fetch(attrs, :updated_at) || now
     }
 
-    next_state = %{
-      state
-      | next_id: id + 1,
-        pipelines: Map.put(state.pipelines, id, record)
-    }
-
-    persist(next_state, persist_path)
-    {:reply, {:ok, record}, next_state}
+    {{:ok, record}, %{next_id: id + 1, pipelines: Map.put(data.pipelines, id, record)}}
   end
 
-  def handle_call(:list, _from, state) do
-    pipelines =
-      state.pipelines
-      |> Map.values()
-      |> Enum.sort_by(& &1.id)
-
-    {:reply, pipelines, state}
+  defp apply_request(:list, data) do
+    {{:ok, data.pipelines |> Map.values() |> Enum.sort_by(& &1.id)}, data}
   end
 
-  def handle_call({:get, id}, _from, state) do
-    case Map.fetch(state.pipelines, id) do
-      {:ok, record} -> {:reply, {:ok, record}, state}
-      :error -> {:reply, {:error, :not_found}, state}
+  defp apply_request({:get, id}, data) do
+    {find(data, id), data}
+  end
+
+  defp apply_request({:update, id, attrs}, data) do
+    with {{:ok, record}, _data} <- {find(data, id), data} do
+      updated =
+        record
+        |> maybe_put(:name, fetch(attrs, :name))
+        |> maybe_put(:description, fetch(attrs, :description))
+        |> maybe_put(:pipeline, fetch(attrs, :pipeline))
+        |> maybe_put(:validation, fetch(attrs, :validation))
+        |> Map.put(:updated_at, fetch(attrs, :updated_at) || now())
+
+      {{:ok, updated}, put_in(data.pipelines[id], updated)}
     end
   end
 
-  def handle_call({:update, id, attrs}, _from, %{persist_path: persist_path} = state) do
-    case Map.fetch(state.pipelines, id) do
-      {:ok, record} ->
-        now = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
-
-        updated =
-          record
-          |> maybe_put(:name, fetch(attrs, :name))
-          |> maybe_put(:description, fetch(attrs, :description))
-          |> maybe_put(:pipeline, fetch(attrs, :pipeline))
-          |> maybe_put(:validation, fetch(attrs, :validation))
-          |> Map.put(:updated_at, fetch(attrs, :updated_at) || now)
-
-        next_state = %{state | pipelines: Map.put(state.pipelines, id, updated)}
-        persist(next_state, persist_path)
-        {:reply, {:ok, updated}, next_state}
-
-      :error ->
-        {:reply, {:error, :not_found}, state}
-    end
+  defp apply_request({:delete, id}, data) do
+    {find(data, id), %{data | pipelines: Map.delete(data.pipelines, id)}}
   end
 
-  def handle_call({:delete, id}, _from, %{persist_path: persist_path} = state) do
-    case Map.fetch(state.pipelines, id) do
-      {:ok, record} ->
-        next_state = %{state | pipelines: Map.delete(state.pipelines, id)}
-        persist(next_state, persist_path)
-        {:reply, {:ok, record}, next_state}
-
-      :error ->
-        {:reply, {:error, :not_found}, state}
-    end
-  end
-
-  def handle_call(:reset, _from, %{persist_path: persist_path}) do
-    next_state = %{next_id: 1, pipelines: %{}, persist_path: persist_path}
-    persist(next_state, persist_path)
-    {:reply, :ok, next_state}
-  end
+  defp apply_request(:reset, _data), do: {:ok, @empty}
 
   # ---------------------------------------------------------------------------
   # Private helpers
   # ---------------------------------------------------------------------------
+
+  defp find(data, id) do
+    with :error <- Map.fetch(data.pipelines, id), do: {:error, :not_found}
+  end
+
+  defp now, do: DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
 
   defp fetch(attrs, key) do
     Map.get(attrs, key) || Map.get(attrs, Atom.to_string(key))
@@ -169,89 +149,41 @@ defmodule Stapeln.PipelineStore do
   defp maybe_put(record, _field, nil), do: record
   defp maybe_put(record, field, value), do: Map.put(record, field, value)
 
-  defp load_state(nil) do
-    %{next_id: 1, pipelines: %{}, persist_path: nil}
-  end
+  # ---------------------------------------------------------------------------
+  # File format: the data as it is, with ids as text because they are JSON keys
+  # ---------------------------------------------------------------------------
 
-  defp load_state(path) do
-    case File.read(path) do
-      {:ok, body} ->
-        case Jason.decode(body) do
-          {:ok, decoded} -> decode_state(decoded, path)
-          _ -> %{next_id: 1, pipelines: %{}, persist_path: path}
-        end
+  defp decode(json) do
+    %{"next_id" => next_id, "pipelines" => saved} =
+      StoreFile.only_keys!(json, ~w(next_id pipelines))
 
-      _ ->
-        %{next_id: 1, pipelines: %{}, persist_path: path}
-    end
-  end
+    true = is_integer(next_id)
 
-  defp decode_state(%{"next_id" => next_id, "pipelines" => encoded_pipelines}, persist_path)
-       when is_integer(next_id) and is_map(encoded_pipelines) do
     pipelines =
-      encoded_pipelines
-      |> Enum.map(fn {k, record} ->
-        id =
-          case Integer.parse(k) do
-            {value, ""} -> value
-            _ -> 0
-          end
+      Map.new(saved, fn {key, record} -> {String.to_integer(key), decode_record(key, record)} end)
 
-        {id, decode_record(record, id)}
-      end)
-      |> Enum.reject(fn {id, _} -> id == 0 end)
-      |> Map.new()
-
-    %{next_id: next_id, pipelines: pipelines, persist_path: persist_path}
+    # An id that is already taken would overwrite that pipeline.
+    %{
+      next_id: Enum.max([next_id | Enum.map(Map.keys(pipelines), &(&1 + 1))]),
+      pipelines: pipelines
+    }
   end
 
-  defp decode_state(_, persist_path) do
-    %{next_id: 1, pipelines: %{}, persist_path: persist_path}
-  end
+  @fields ~w(id name description pipeline validation created_at updated_at)
 
-  defp decode_record(record, id) do
+  defp decode_record(key, record) do
+    %{"id" => id, "name" => name, "pipeline" => pipeline} = StoreFile.only_keys!(record, @fields)
+    true = Integer.to_string(id) == key
+    true = is_map(pipeline)
+
     %{
       id: id,
-      name: fetch(record, :name) || "pipeline-#{id}",
-      description: fetch(record, :description),
-      pipeline: fetch(record, :pipeline) || %{},
-      validation: fetch(record, :validation),
-      created_at: fetch(record, :created_at) || "",
-      updated_at: fetch(record, :updated_at) || ""
+      name: name,
+      description: record["description"],
+      pipeline: pipeline,
+      validation: record["validation"],
+      created_at: record["created_at"] || "",
+      updated_at: record["updated_at"] || ""
     }
-  end
-
-  defp persist(_state, nil), do: :ok
-
-  defp persist(state, path) do
-    payload = %{
-      next_id: state.next_id,
-      pipelines:
-        Map.new(state.pipelines, fn {id, record} ->
-          {id, %{
-            id: record.id,
-            name: record.name,
-            description: record.description,
-            pipeline: record.pipeline,
-            validation: record.validation,
-            created_at: record.created_at,
-            updated_at: record.updated_at
-          }}
-        end)
-    }
-
-    with :ok <- ensure_parent_dir(path),
-         encoded <- Jason.encode!(payload),
-         :ok <- File.write(path, encoded) do
-      :ok
-    else
-      _ -> :ok
-    end
-  end
-
-  defp ensure_parent_dir(path) do
-    path
-    |> Path.dirname()
-    |> File.mkdir_p()
   end
 end

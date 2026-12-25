@@ -1,22 +1,25 @@
 # SPDX-License-Identifier: MPL-2.0
-# settings_store.ex - In-memory settings storage for stapeln
+# settings_store.ex - settings storage for stapeln
 
 defmodule Stapeln.SettingsStore do
   @moduledoc """
-  In-memory settings store backed by a GenServer.
+  Application settings.
 
-  Tries `Stapeln.DbStore` (VeriSimDB) when available, and falls back to
-  the GenServer state otherwise.
+  Uses `Stapeln.DbStore` (VeriSimDB) when available. Otherwise settings are held
+  in memory and saved to one JSON file; see `Stapeln.StoreFile` for what happens
+  when that file is damaged or cannot be saved.
 
-  Settings persist to /tmp/stapeln-settings.json for dev convenience.
+  Set the file with `config :stapeln, settings_store_file: path`, or nil to keep
+  the settings in memory only.
   """
 
   use GenServer
 
   alias Stapeln.DbStore
+  alias Stapeln.StoreFile
 
   @name __MODULE__
-  @persist_path "/tmp/stapeln-settings.json"
+  @default_persist_path "/tmp/stapeln-settings.json"
 
   @default_settings %{
     "theme" => "dark",
@@ -29,10 +32,10 @@ defmodule Stapeln.SettingsStore do
     GenServer.start_link(__MODULE__, opts, name: @name)
   end
 
-  @spec get() :: map()
+  @spec get() :: {:ok, map()} | {:error, StoreFile.reason()}
   def get do
     if DbStore.available?() do
-      DbStore.get_settings(nil)
+      {:ok, DbStore.get_settings(nil)}
     else
       GenServer.call(@name, :get)
     end
@@ -49,39 +52,24 @@ defmodule Stapeln.SettingsStore do
 
   @impl true
   def init(_opts) do
-    {:ok, load_state()}
+    path = Application.get_env(:stapeln, :settings_store_file, @default_persist_path)
+
+    {:ok, StoreFile.open(path: path, empty: @default_settings, decode: &decode/1, encode: & &1)}
   end
 
   @impl true
-  def handle_call(:get, _from, state) do
-    {:reply, state, state}
+  def handle_call(request, _from, store) do
+    {reply, store} = StoreFile.run(store, &apply_request(request, &1))
+    {:reply, reply, store}
   end
 
-  def handle_call({:update, attrs}, _from, state) do
-    new_state = Map.merge(state, attrs)
-    persist(new_state)
-    {:reply, {:ok, new_state}, new_state}
+  defp apply_request(:get, settings), do: {{:ok, settings}, settings}
+
+  defp apply_request({:update, attrs}, settings) do
+    updated = Map.merge(settings, attrs)
+    {{:ok, updated}, updated}
   end
 
-  defp load_state do
-    case File.read(@persist_path) do
-      {:ok, body} ->
-        case Jason.decode(body) do
-          {:ok, settings} when is_map(settings) ->
-            Map.merge(@default_settings, settings)
-
-          _ ->
-            @default_settings
-        end
-
-      _ ->
-        @default_settings
-    end
-  end
-
-  defp persist(state) do
-    with encoded <- Jason.encode!(state) do
-      File.write(@persist_path, encoded)
-    end
-  end
+  # Settings this version does not know are kept.
+  defp decode(settings) when is_map(settings), do: Map.merge(@default_settings, settings)
 end

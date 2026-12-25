@@ -32,3 +32,10 @@ config :stapeln, :api_auth,
 # went undiagnosed. /tmp is shared between concurrent jobs too, so the file was
 # also a cross-process channel between async: true tests.
 config :stapeln, Stapeln.Auth.UserStore, persist_path: nil
+
+# The other stores too, for the same reason. store_persistence_test.exs turns
+# files on, in a directory of its own.
+config :stapeln,
+  stack_store_file: nil,
+  pipeline_store_file: nil,
+  settings_store_file: nil

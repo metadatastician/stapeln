@@ -228,7 +228,7 @@ defmodule Stapeln.NativeBridge do
     if DbStore.available?() do
       DbStore.list_stacks()
     else
-      {:ok, StackStore.list()}
+      StackStore.list()
     end
   end
 
