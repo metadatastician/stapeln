@@ -83,7 +83,12 @@ pub fn main() !void {
     const op = args[1];
     const payload_json = args[2];
 
-    const store_path = std.process.getEnvVarOwned(allocator, "STAPELN_NATIVE_STORE") catch "/tmp/stapeln-native-store.json";
+    // Links are followed once, here, so that reads, the lock and the rename all
+    // use the real file.
+    const store_path = try followLinks(
+        allocator,
+        std.process.getEnvVarOwned(allocator, "STAPELN_NATIVE_STORE") catch "/tmp/stapeln-native-store.json",
+    );
 
     if (std.mem.eql(u8, op, "create_stack")) {
         const payload = parsePayload(CreatePayload, allocator, payload_json) catch
@@ -185,6 +190,22 @@ fn lockStore(allocator: std.mem.Allocator, store_path: []const u8) !std.fs.File 
     const lock_path = try std.fmt.allocPrint(allocator, "{s}.lock", .{store_path});
     return std.fs.cwd().createFile(lock_path, .{ .truncate = false, .lock = .exclusive, .mode = 0o600 }) catch
         return error.StoreWriteFailed;
+}
+
+/// A rename replaces a link instead of the file it points to, so find that file
+/// first. It may not exist yet. A link that loops is returned as it is, and
+/// readStore then refuses it.
+fn followLinks(allocator: std.mem.Allocator, store_path: []const u8) ![]const u8 {
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    var current = store_path;
+    for (0..40) |_| {
+        const target = std.fs.cwd().readLink(current, &buffer) catch return current;
+        current = if (std.fs.path.isAbsolute(target))
+            try allocator.dupe(u8, target)
+        else
+            try std.fs.path.join(allocator, &.{ std.fs.path.dirname(current) orelse ".", target });
+    }
+    return store_path;
 }
 
 fn writeFailure(err: anyerror) !void {
@@ -519,4 +540,24 @@ test "store: creates at the same time are all kept, each with its own id" {
     const store = try readStore(fixture.arena.allocator(), fixture.path);
     try std.testing.expectEqual(@as(usize, 40), store.stacks.len);
     for (store.stacks, 1..) |stack, id| try std.testing.expectEqual(id, stack.id);
+}
+
+test "store: a linked store keeps its link and saves to the real file" {
+    var fixture = try StoreFixture.init();
+    defer fixture.deinit();
+    const allocator = fixture.arena.allocator();
+
+    // The target is relative to the link and does not exist yet.
+    try fixture.tmp.dir.makeDir("durable");
+    try fixture.tmp.dir.symLink("durable/real.json", "store.json", .{});
+
+    for (0..2) |_| {
+        const path = try followLinks(allocator, fixture.path);
+        _ = try createStack(allocator, path, .{ .name = "linked" });
+    }
+
+    var buffer: [std.fs.max_path_bytes]u8 = undefined;
+    try std.testing.expectEqualStrings("durable/real.json", try fixture.tmp.dir.readLink("store.json", &buffer));
+    const store = try readStore(allocator, fixture.path);
+    try std.testing.expectEqual(@as(usize, 2), store.stacks.len);
 }
