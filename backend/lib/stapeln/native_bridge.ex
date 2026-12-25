@@ -159,6 +159,9 @@ defmodule Stapeln.NativeBridge do
   defp decode_native(op, %{"error" => "store_write_failed"}),
     do: native_error(op, :store_write_failed, "the store file could not be saved")
 
+  defp decode_native(op, %{"error" => "store_full"}),
+    do: native_error(op, :store_full, "the store file has reached its size limit")
+
   defp decode_native(op, reply),
     do:
       native_error(

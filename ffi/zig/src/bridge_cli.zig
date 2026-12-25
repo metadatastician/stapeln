@@ -72,6 +72,10 @@ const ValidationResult = struct {
 
 const EmptyPayload = struct {};
 
+/// The largest store this program will read. It must never save a larger one,
+/// because it could not be opened again.
+const max_store_bytes = 64 * 1024 * 1024;
+
 pub fn main() !void {
     var gpa = std.heap.GeneralPurposeAllocator(.{}){};
     defer _ = gpa.deinit();
@@ -153,7 +157,7 @@ fn createStack(allocator: std.mem.Allocator, store_path: []const u8, payload: Cr
     store.stacks = try appendStack(allocator, store.stacks, stack);
     store.next_id = new_id + 1;
 
-    writeStore(allocator, store_path, store) catch return error.StoreWriteFailed;
+    try writeStore(allocator, store_path, store, max_store_bytes);
     return stack;
 }
 
@@ -184,7 +188,7 @@ fn updateStack(allocator: std.mem.Allocator, store_path: []const u8, payload: Up
     current.updated_at = try nowTimestamp(allocator);
     store.stacks[index] = current;
 
-    writeStore(allocator, store_path, store) catch return error.StoreWriteFailed;
+    try writeStore(allocator, store_path, store, max_store_bytes);
     return current;
 }
 
@@ -224,6 +228,7 @@ fn writeFailure(err: anyerror) !void {
         error.NotFound => writeError("not_found"),
         error.StoreUnreadable => writeError("store_unreadable"),
         error.StoreWriteFailed => writeError("store_write_failed"),
+        error.StoreFull => writeError("store_full"),
         else => err,
     };
 }
@@ -290,7 +295,7 @@ fn readStore(allocator: std.mem.Allocator, store_path: []const u8) !Store {
     };
     defer file.close();
 
-    const data = file.readToEndAlloc(allocator, 4 * 1024 * 1024) catch return error.StoreUnreadable;
+    const data = file.readToEndAlloc(allocator, max_store_bytes) catch return error.StoreUnreadable;
 
     // An unknown field means a newer version wrote this store. Reading on would
     // drop that field at the next save, so refuse instead.
@@ -304,9 +309,13 @@ fn readStore(allocator: std.mem.Allocator, store_path: []const u8) !Store {
 
 /// Writes a temporary file beside the store, then renames it into place, so an
 /// interrupted write leaves the previous store intact.
-fn writeStore(allocator: std.mem.Allocator, store_path: []const u8, store: Store) !void {
+fn writeStore(allocator: std.mem.Allocator, store_path: []const u8, store: Store, limit: usize) !void {
     const data = try std.json.Stringify.valueAlloc(allocator, store, .{});
+    if (data.len >= limit) return error.StoreFull;
+    replaceFile(store_path, data) catch return error.StoreWriteFailed;
+}
 
+fn replaceFile(store_path: []const u8, data: []const u8) !void {
     const mode = if (std.fs.cwd().statFile(store_path)) |stat| stat.mode else |err| switch (err) {
         error.FileNotFound => std.fs.File.default_mode,
         else => return err,
@@ -517,7 +526,7 @@ test "store: a write replaces the file, keeps its mode and leaves no temporary f
     original.close();
 
     var stacks = [_]Stack{.{ .id = 1, .name = "kept", .created_at = "0", .updated_at = "0" }};
-    try writeStore(allocator, fixture.path, .{ .next_id = 2, .stacks = &stacks });
+    try writeStore(allocator, fixture.path, .{ .next_id = 2, .stacks = &stacks }, max_store_bytes);
 
     const store = try readStore(allocator, fixture.path);
     try std.testing.expectEqualStrings("kept", store.stacks[0].name);
@@ -615,4 +624,21 @@ test "store: a store with a field from a newer version is refused" {
     defer fixture.deinit();
     try fixture.expectRefused("{\"next_id\":1,\"stacks\":[],\"later\":true}");
     try fixture.expectRefused("{\"next_id\":2,\"stacks\":[{\"id\":1,\"name\":\"a\",\"created_at\":\"0\",\"updated_at\":\"0\",\"later\":1}]}");
+}
+
+test "store: anything it saves can be read again, and a full store is refused" {
+    var fixture = try StoreFixture.init();
+    defer fixture.deinit();
+    const allocator = fixture.arena.allocator();
+
+    // Larger than the 4 MiB that reading used to allow.
+    const text = try allocator.alloc(u8, 5 * 1024 * 1024);
+    @memset(text, 'x');
+    _ = try createStack(allocator, fixture.path, .{ .name = "large", .design = .{ .string = text } });
+    const before = try readStore(allocator, fixture.path);
+    try std.testing.expectEqual(@as(usize, 1), before.stacks.len);
+
+    try std.testing.expectError(error.StoreFull, writeStore(allocator, fixture.path, before, 1024));
+    const after = try readStore(allocator, fixture.path);
+    try std.testing.expectEqual(@as(usize, text.len), after.stacks[0].design.?.string.len);
 }

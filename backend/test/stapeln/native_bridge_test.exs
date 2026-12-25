@@ -136,6 +136,7 @@ defmodule Stapeln.NativeBridgeTest do
     for {reply, expected} <- [
           {"store_unreadable", :store_unreadable},
           {"store_write_failed", :store_write_failed},
+          {"store_full", :store_full},
           {"something_new", :native_protocol_error},
           {"not_found", :not_found},
           {"invalid_payload", "invalid stack data"}
