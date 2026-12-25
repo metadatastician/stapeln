@@ -3,4 +3,4 @@
 package stapeln-abi
 sourcedir = "."
 depends = base, contrib
-modules = Types, Layout, Proofs, Foreign
+modules = Types, Layout, Proofs, Tiling, Foreign
