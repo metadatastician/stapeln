@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: MPL-2.0
+defmodule Stapeln.ContractTest do
+  @moduledoc """
+  The consumer contract end to end: a design file on disk goes in, the emitted
+  files are written, and what is on disk is validated against the report.
+  The refusals are the half that matters: a gate that cannot fail is not a gate.
+  """
+  use ExUnit.Case, async: true
+
+  alias Stapeln.{BundleCodegen, Contract, StackLockCheck}
+
+  @required [author: "A. Author", email: "a@example.org", license: "MPL-2.0", owner: "acme"]
+  @good Path.expand("../../smoke/rokur-only.design.json", __DIR__)
+  @conflict Path.expand("../../../examples/consumer/port-conflict.design.json", __DIR__)
+
+  defp design(path), do: path |> File.read!() |> Jason.decode!()
+
+  defp sha(bytes), do: "sha256:" <> Base.encode16(:crypto.hash(:sha256, bytes), case: :lower)
+
+  describe "accepted" do
+    @tag :tmp_dir
+    test "description -> emitted files -> validation", %{tmp_dir: dir} do
+      assert {:ok, files, report} = Contract.compile(design(@good), @required)
+
+      assert Enum.sort(Map.keys(files)) == BundleCodegen.bundle_files()
+      assert report["verdict"] == "accepted"
+      assert report["blocking"] == []
+
+      for {name, bytes} <- files, do: File.write!(Path.join(dir, name), bytes)
+      File.write!(Path.join(dir, Contract.report_file()), Contract.encode_report(report))
+
+      # Validate what is on disk, not what is in memory.
+      decoded = dir |> Path.join(Contract.report_file()) |> File.read!() |> Jason.decode!()
+      assert length(decoded["files"]) == 11
+
+      for %{"name" => name, "sha256" => digest, "bytes" => size} <- decoded["files"] do
+        on_disk = File.read!(Path.join(dir, name))
+        assert sha(on_disk) == digest, "#{name} differs from the report"
+        assert byte_size(on_disk) == size
+        refute on_disk =~ ~r/\{\{[A-Z_]+\}\}/
+      end
+
+      lock = File.read!(Path.join(dir, "stack.lock"))
+      shipped_design = File.read!(Path.join(dir, "stapeln.design.json"))
+      assert :ok = StackLockCheck.check(lock, shipped_design)
+
+      assert {:ok, compose} = Toml.decode(File.read!(Path.join(dir, "compose.toml")))
+      assert is_map(compose)
+      assert File.read!(Path.join(dir, "compose.yaml")) =~ "rokur"
+    end
+
+    test "the report names what it did not check" do
+      assert {:ok, _files, report} = Contract.compile(design(@good), @required)
+      assert Enum.any?(report["not_checked"], &(&1 =~ "verified = false"))
+    end
+
+    test "the same design compiles to the same bytes" do
+      opts = @required ++ [generated: "2026-12-25T00:00:00Z"]
+      assert {:ok, a, _} = Contract.compile(design(@good), opts)
+      assert {:ok, b, _} = Contract.compile(design(@good), opts)
+      assert Map.delete(a, "manifest.toml") == Map.delete(b, "manifest.toml")
+    end
+  end
+
+  describe "refused" do
+    test "two services on one port: no files, a blocking finding" do
+      assert {:refused, report} = Contract.compile(design(@conflict), @required)
+      assert report["verdict"] == "refused"
+      assert report["files"] == []
+      assert report["checks"] == []
+      assert "services.port_conflict.7658" in report["blocking"]
+    end
+
+    test "a dependency cycle" do
+      cyclic =
+        design(@good)
+        |> put_in(["canvas", "components"], [
+          %{"id" => "a", "type" => "Rokur", "config" => %{"port" => "7001"}},
+          %{"id" => "b", "type" => "Svalinn", "config" => %{"port" => "7002"}}
+        ])
+        |> put_in(["canvas", "connections"], [
+          %{"from" => "a", "to" => "b"},
+          %{"from" => "b", "to" => "a"}
+        ])
+
+      assert {:refused, report} = Contract.compile(cyclic, @required)
+      assert "services.circular_dependency" in report["blocking"]
+    end
+
+    test "an empty canvas" do
+      empty = put_in(design(@good), ["canvas", "components"], [])
+      assert {:refused, report} = Contract.compile(empty, @required)
+      assert "services.empty" in report["blocking"]
+    end
+
+    test "a document that is not a design" do
+      assert {:refused, report} = Contract.compile(%{"hello" => "world"}, @required)
+      assert report["blocking"] == ["design.invalid"]
+    end
+  end
+
+  test "missing provenance metadata is an error, not a default" do
+    assert {:error, reason} = Contract.compile(design(@good), author: "A")
+    assert reason =~ "email"
+  end
+end
