@@ -36,40 +36,24 @@ gate_rescript_locks_untracked() {
 }
 
 gate_deno_tests() {
+  # frontend/tests and one unit test import the compiled frontend, which needs
+  # its runtime package installed.
+  (cd "${ROOT_DIR}/frontend" && deno install --frozen) || return 1
   cd "${ROOT_DIR}" || return 1
-  deno test --allow-read --allow-write tests/stapeln.test.js
+  deno test --allow-all --node-modules-dir=manual tests frontend/tests
 }
 
 gate_frontend_build() {
-  cd "${ROOT_DIR}/frontend" || return 1
-  local compiler_info_file="${ROOT_DIR}/frontend/lib/bs/compiler-info.json"
-  local react_compiler_info_file="${ROOT_DIR}/frontend/node_modules/@rescript/react/lib/bs/compiler-info.json"
-  local compiler_info_snapshot=""
-  local react_compiler_info_snapshot=""
-
-  if [[ -f "${compiler_info_file}" ]]; then
-    compiler_info_snapshot="$(cat "${compiler_info_file}")"
-  fi
-
-  if [[ -f "${react_compiler_info_file}" ]]; then
-    react_compiler_info_snapshot="$(cat "${react_compiler_info_file}")"
-  fi
-
-  if ! timeout 300s rescript build; then
-    return 1
-  fi
-
-  # ReScript rewrites generated_at timestamps in tracked metadata files.
-  # Restore snapshots to keep readiness checks non-mutating.
-  if [[ -n "${compiler_info_snapshot}" ]]; then
-    printf "%s" "${compiler_info_snapshot}" >"${compiler_info_file}"
-  fi
-
-  if [[ -n "${react_compiler_info_snapshot}" ]]; then
-    printf "%s" "${react_compiler_info_snapshot}" >"${react_compiler_info_file}"
-  fi
-
-  return 0
+  # ReScript rewrites tracked files under lib/ and src/, so build a copy and
+  # leave the working tree as it was.
+  local copy rc
+  copy="$(mktemp -d)" || return 1
+  (cd "${ROOT_DIR}/frontend" && deno install --frozen) &&
+    cp -r "${ROOT_DIR}/frontend/." "${copy}/" &&
+    (cd "${copy}" && timeout 300s deno run --frozen -A npm:rescript build)
+  rc=$?
+  rm -rf "${copy}"
+  return "${rc}"
 }
 
 gate_backend_tests() {
@@ -78,14 +62,20 @@ gate_backend_tests() {
     MIX_OS_CONCURRENCY_LOCK=0 mix test
 }
 
+gate_zig_tests() {
+  (cd "${ROOT_DIR}/ffi/zig" && zig build install test) &&
+    (cd "${ROOT_DIR}/dom-mounter/ffi/zig" && zig build install test)
+}
+
 echo "stapeln readiness checks"
 echo "root: ${ROOT_DIR}"
 
 run_gate "Repo clean (tracked + untracked)" gate_repo_clean
 run_gate "ReScript lockfiles not tracked" gate_rescript_locks_untracked
-run_gate "Root Deno tests" gate_deno_tests
+run_gate "Deno tests" gate_deno_tests
 run_gate "Frontend ReScript build" gate_frontend_build
 run_gate "Backend Mix tests" gate_backend_tests
+run_gate "Zig FFI tests" gate_zig_tests
 
 echo
 echo "== Summary"

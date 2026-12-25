@@ -5,7 +5,8 @@
     "jsr:@std/assert@1": "1.0.19",
     "jsr:@std/internal@^1.0.12": "1.0.14",
     "npm:@rescript/core@1": "1.6.1_rescript@12.2.0",
-    "npm:@rescript/react@0.14": "0.14.1_react@18.3.1_react-dom@18.3.1__react@18.3.1",
+    "npm:@rescript/react@0.14": "0.14.1_react@18.3.1_react-dom@18.3.1",
+    "npm:@rescript/runtime@12": "12.2.0",
     "npm:react-dom@^18.3.1": "18.3.1_react@18.3.1",
     "npm:react@^18.3.1": "18.3.1",
     "npm:rescript@*": "12.2.0",
@@ -49,7 +50,7 @@
       "os": ["linux"],
       "cpu": ["x64"]
     },
-    "@rescript/react@0.14.1_react@18.3.1_react-dom@18.3.1__react@18.3.1": {
+    "@rescript/react@0.14.1_react@18.3.1_react-dom@18.3.1": {
       "integrity": "sha512-tCdzMnzSEuEfWs/A6wq6kLx/E5nBkVJmFST+MwU01W9hzFwQi2JpvE82Fl66ets+oaC5UVpFf3vy4KvXRN+jPA==",
       "dependencies": [
         "react",
@@ -232,6 +233,7 @@
       "dependencies": [
         "npm:@rescript/core@1",
         "npm:@rescript/react@0.14",
+        "npm:@rescript/runtime@12",
         "npm:react-dom@^18.3.1",
         "npm:react@^18.3.1",
         "npm:rescript@12"

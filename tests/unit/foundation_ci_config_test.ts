@@ -95,13 +95,10 @@ Deno.test("Dependabot: each ecosystem keeps its intended open-PR limit", async (
     Object.fromEntries(limits),
     {
       "github-actions": 2,
-      cargo: 0,
-      mix: 3,
-      npm: 3,
-      pip: 3,
-      nix: undefined,
+      mix: 0,
+      npm: 0,
     },
-    "Dependabot limits must throttle routine updates without re-enabling Cargo version PRs",
+    "Dependabot limits must throttle routine updates and keep mix and npm security-only",
   );
 });
 
@@ -154,9 +151,9 @@ Deno.test("CodeQL: every action is pinned by the lockfile and checkout credentia
     const { target, revision } = splitUsesReference(reference);
     const dependency = `${actionRepository(target)}@${revision}`;
     assert(
-      locked.includes(dependency),
+      (locked as string[]).includes(dependency),
       `${reference} is not recorded in the actions.lock entry for codeql.yml ` +
-        `(locked: ${locked.join(", ")}) — regenerate the lockfile in the same ` +
+        `(locked: ${(locked as string[]).join(", ")}) — regenerate the lockfile in the same ` +
         `commit as any uses: change, or the workflow fails to start`,
     );
   }
@@ -219,11 +216,11 @@ Deno.test("Reusable security workflows use their reviewed immutable revisions", 
   // commit as the workflows.
   const expectedReferences: Record<string, string> = {
     ".github/workflows/governance.yml":
-      "hyperpolymath/standards/.github/workflows/governance-reusable.yml@fad242d35291de1898242d6737ba02b74a59a2f2",
+      "metadatastician/standards/.github/workflows/governance-reusable.yml@7641c7fdb01420696b5420ab85d88f599f32f609",
     ".github/workflows/hypatia-scan.yml":
-      "hyperpolymath/standards/.github/workflows/hypatia-scan-reusable.yml@fad242d35291de1898242d6737ba02b74a59a2f2",
+      "metadatastician/standards/.github/workflows/hypatia-scan-reusable.yml@7641c7fdb01420696b5420ab85d88f599f32f609",
     ".github/workflows/scorecard.yml":
-      "hyperpolymath/standards/.github/workflows/scorecard-reusable.yml@fad242d35291de1898242d6737ba02b74a59a2f2",
+      "metadatastician/standards/.github/workflows/scorecard-reusable.yml@7641c7fdb01420696b5420ab85d88f599f32f609",
   };
 
   for (const [path, expectedReference] of Object.entries(expectedReferences)) {

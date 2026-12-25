@@ -19,7 +19,9 @@ jobs:
       - uses: denoland/setup-deno@v2.0.5  # NOSONAR — pin authority is .github/workflows/actions.lock (sha1-22d081ff2d3a40755e97629de92e3bcbfa7cf2ed)
         with: { deno-version: v2.x }
       - name: Run E2E tests
-        run: deno test tests/e2e/ --allow-all --no-check 2>&1 || echo "::warning::E2E tests require Podman — skipping in CI (run locally with \`just e2e\`)"
+        # No fallback: these tests model the lifecycle in memory and never call
+        # Podman, so a failure here is a real failure.
+        run: deno test tests/e2e/ --allow-all --no-check
   property:
     name: Property tests
     runs-on: ubuntu-latest
@@ -38,6 +40,24 @@ jobs:
           else
             echo "No property test files found"
           fi
+  unit:
+    name: Unit and contract tests (Deno)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: denoland/setup-deno@v2.0.5  # NOSONAR — pin authority is .github/workflows/actions.lock (sha1-22d081ff2d3a40755e97629de92e3bcbfa7cf2ed)
+        with: { deno-version: v2.x }
+      # The round-trip tests import the compiled frontend, which needs its
+      # runtime package installed.
+      - name: Install frontend packages
+        run: deno install --frozen
+        working-directory: frontend
+      # Type-checked on purpose: no --no-check here.
+      - name: Run unit and contract tests
+        run: deno test --allow-all --node-modules-dir=manual tests/unit tests/stapeln.test.js frontend/tests
   aspect:
     name: Aspect tests
     runs-on: ubuntu-latest
