@@ -8,6 +8,11 @@ defmodule Stapeln.Application do
 
   @impl true
   def start(_type, _args) do
+    # The stores move their own files in when they start. These two are not
+    # processes, and /tmp may be emptied before anything uses them.
+    _ = Stapeln.VeriSimDB.audit_log_path()
+    _ = Stapeln.NativeBridge.native_store()
+
     children = [
       StapelnWeb.Telemetry,
       {DNSCluster, query: Application.get_env(:stapeln, :dns_cluster_query) || :ignore},

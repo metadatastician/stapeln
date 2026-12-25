@@ -9,14 +9,19 @@ defmodule Stapeln.NativeBridge do
 
   If `STAPELN_NATIVE_FFI_BIN` is set, that program holds the stacks and every
   failure is returned to the caller: nothing is read from or saved to another
-  store. If it is not set, this module tries `Stapeln.DbStore` (VeriSimDB) and
-  finally falls back to in-memory GenServer stores.
+  store. It saves to `STAPELN_NATIVE_STORE`, or else to `native-stacks.json` in the
+  directory described in `Stapeln.DataDir`.
+
+  If it is not set, this module tries `Stapeln.DbStore` (VeriSimDB) and finally
+  falls back to the GenServer stores.
   """
 
   require Logger
 
+  alias Stapeln.DataDir
   alias Stapeln.DbStore
   alias Stapeln.StackStore
+  alias Stapeln.StoreFile
   alias Stapeln.ValidationEngine
   alias Stapeln.SecurityScanner
   alias Stapeln.GapAnalyzer
@@ -109,7 +114,11 @@ defmodule Stapeln.NativeBridge do
 
   defp call_native(bin, op, payload) do
     with path when is_binary(path) <- System.find_executable(bin),
-         {output, 0} <- System.cmd(path, [Atom.to_string(op), Jason.encode!(payload)]),
+         {:ok, store} <- native_store(),
+         {output, 0} <-
+           System.cmd(path, [Atom.to_string(op), Jason.encode!(payload)],
+             env: [{"STAPELN_NATIVE_STORE", store}]
+           ),
          {:ok, reply} <- Jason.decode(output) do
       decode_native(op, reply)
     else
@@ -119,6 +128,9 @@ defmodule Stapeln.NativeBridge do
       {:error, %Jason.DecodeError{}} ->
         native_error(op, :native_protocol_error, "reply is not JSON")
 
+      {:error, :store_unreadable} ->
+        {:error, :store_unreadable}
+
       {_output, status} ->
         native_error(op, :native_unavailable, "exit status #{status}")
     end
@@ -126,6 +138,33 @@ defmodule Stapeln.NativeBridge do
     # System.cmd raises when the program cannot be started, for example because
     # the payload is longer than the system allows for one argument.
     error in ErlangError -> native_error(op, :native_unavailable, inspect(error.original))
+  end
+
+  @doc """
+  The store file the native program is given, moving in one left by a version that
+  used `/tmp`. The program has no default of its own, so this alone decides.
+  """
+  @spec native_store() :: {:ok, Path.t()} | {:error, StoreFile.reason()}
+  def native_store do
+    case System.get_env("STAPELN_NATIVE_STORE") do
+      unset when unset in [nil, ""] ->
+        path = DataDir.path("native-stacks.json")
+        old = DataDir.old_path("native-stacks.json")
+
+        case StoreFile.move_in(path, old, &check_native_store!/1) do
+          {:error, reason} -> {:error, reason}
+          _moved_or_nothing_to_move -> {:ok, path}
+        end
+
+      path ->
+        {:ok, path}
+    end
+  end
+
+  # Enough to tell a whole store from a damaged one. The program checks the rest.
+  defp check_native_store!(contents) do
+    %{"next_id" => _, "stacks" => stacks} = Jason.decode!(contents)
+    true = is_list(stacks)
   end
 
   defp native_error(op, reason, detail) do

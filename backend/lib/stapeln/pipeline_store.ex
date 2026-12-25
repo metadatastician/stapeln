@@ -6,12 +6,14 @@ defmodule Stapeln.PipelineStore do
   See `Stapeln.StoreFile` for what happens when the file is damaged or cannot be
   saved: every function here can return its errors.
 
-  Set the file with `config :stapeln, pipeline_store_file: path`, or nil to keep
+  The file is `pipelines.json` in the directory described in `Stapeln.DataDir`. To put
+  it elsewhere, set `config :stapeln, pipeline_store_file: path`, or nil to keep
   the pipelines in memory only.
   """
 
   use GenServer
 
+  alias Stapeln.DataDir
   alias Stapeln.StoreFile
 
   @type pipeline_record :: %{
@@ -25,7 +27,6 @@ defmodule Stapeln.PipelineStore do
         }
 
   @name __MODULE__
-  @default_persist_path "/tmp/stapeln-pipeline-store.json"
   @empty %{next_id: 1, pipelines: %{}}
 
   # ---------------------------------------------------------------------------
@@ -76,8 +77,11 @@ defmodule Stapeln.PipelineStore do
 
   @impl true
   def init(_opts) do
-    path = Application.get_env(:stapeln, :pipeline_store_file, @default_persist_path)
-    {:ok, StoreFile.open(path: path, empty: @empty, decode: &decode/1, encode: & &1)}
+    {:ok, StoreFile.open([empty: @empty, decode: &decode/1, encode: & &1] ++ location())}
+  end
+
+  defp location do
+    :stapeln |> Application.fetch_env(:pipeline_store_file) |> DataDir.location("pipelines.json")
   end
 
   @impl true

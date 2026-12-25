@@ -11,7 +11,7 @@ defmodule Stapeln.Auth.UserStore do
 
   ## Persistence is DISABLED under `mix test`, on purpose
 
-  It used to persist there in every environment, including test, and that made
+  It used to persist to `/tmp` in every environment, including test, and that made
   `Stapeln.AuthTest` intermittently fail with `{:error, :email_taken}`.
 
   The mechanism: the tests build addresses from
@@ -29,22 +29,27 @@ defmodule Stapeln.Auth.UserStore do
   file was a cross-run AND cross-process channel between tests that are
   declared `async: true`.
 
+  The file is `users.json` in the directory described in `Stapeln.DataDir`.
   Configure with `config :stapeln, Stapeln.Auth.UserStore, persist_path: nil`
-  to disable, or a path to enable. `config/test.exs` sets nil.
+  to keep accounts in memory only, or a path to put the file elsewhere.
+  `config/test.exs` sets nil.
   """
 
   use GenServer
 
+  alias Stapeln.DataDir
   alias Stapeln.StoreFile
 
   @name __MODULE__
-  @default_persist_path "/tmp/stapeln-user-store.json"
 
   @doc false
-  def persist_path do
+  def persist_path, do: location()[:path]
+
+  defp location do
     :stapeln
     |> Application.get_env(__MODULE__, [])
-    |> Keyword.get(:persist_path, @default_persist_path)
+    |> Keyword.fetch(:persist_path)
+    |> DataDir.location("users.json")
   end
 
   def start_link(opts \\ []) do
@@ -71,10 +76,11 @@ defmodule Stapeln.Auth.UserStore do
   def init(_opts) do
     {:ok,
      StoreFile.open(
-       path: persist_path(),
-       empty: %{next_id: 1, users: %{}, by_email: %{}},
-       decode: &decode/1,
-       encode: &Map.take(&1, [:next_id, :users])
+       [
+         empty: %{next_id: 1, users: %{}, by_email: %{}},
+         decode: &decode/1,
+         encode: &Map.take(&1, [:next_id, :users])
+       ] ++ location()
      )}
   end
 

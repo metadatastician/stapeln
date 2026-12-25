@@ -15,6 +15,7 @@ defmodule Stapeln.StoreFile do
       interrupted save leaves the previous file whole.
     * If a save fails, the change did not happen: the caller gets
       `:store_write_failed` and memory still matches the file.
+    * A file left by a version that used `/tmp` is moved in; see `move_in/3`.
     * If something else changed the file, it is read again before the next
       request, so that change is not overwritten.
 
@@ -29,7 +30,7 @@ defmodule Stapeln.StoreFile do
   require Logger
 
   @enforce_keys [:path, :empty, :decode, :encode]
-  defstruct [:path, :empty, :decode, :encode, :stamp, data: nil]
+  defstruct [:path, :old_path, :empty, :decode, :encode, :stamp, data: nil]
 
   @type reason :: :store_unreadable | :store_write_failed
   @type t :: %__MODULE__{}
@@ -38,6 +39,7 @@ defmodule Stapeln.StoreFile do
   Opens a store. Options:
 
     * `:path` - the file, or nil to keep the data in memory only
+    * `:old_path` - where an earlier version kept the file, if there was one
     * `:empty` - the data of a store that has no file yet
     * `:decode` - turns the parsed JSON into data, and raises if it is not a
       store this version understands completely
@@ -48,6 +50,7 @@ defmodule Stapeln.StoreFile do
   @spec open(keyword()) :: t()
   def open(options) do
     store = struct!(__MODULE__, options)
+    if store.path && store.old_path, do: warn_about_leftover(store)
 
     case refresh(store) do
       {:ok, store} -> store
@@ -91,11 +94,19 @@ defmodule Stapeln.StoreFile do
     case stamp(store.path) do
       {:ok, stamp} when stamp == store.stamp -> {:ok, store}
       {:ok, stamp} -> load(store, stamp)
-      {:error, :enoent} when store.data == nil -> {:ok, %{store | data: store.empty}}
+      {:error, :enoent} when store.data == nil -> start(store)
       # The file was removed while the server ran. Memory is now the only copy,
       # and the next change writes it back.
       {:error, :enoent} -> {:ok, store}
       {:error, reason} -> refuse(store, "#{:file.format_error(reason)}")
+    end
+  end
+
+  defp start(store) do
+    case store.old_path && move_in(store.path, store.old_path, &store.decode.(Jason.decode!(&1))) do
+      :moved -> refresh(store)
+      {:error, reason} -> {:error, reason}
+      _nothing_to_move -> {:ok, %{store | data: store.empty}}
     end
   end
 
@@ -136,6 +147,108 @@ defmodule Stapeln.StoreFile do
     end
   end
 
+  # -- Moving in a file from an earlier version --------------------------------
+
+  @doc """
+  Moves `old` to `path`, unless `path` already exists.
+
+  `check` is given the contents and raises if they are not usable. The old file is
+  removed only after its contents are safely in the new place. If it is damaged or
+  cannot be copied, it stays where it is and the store is refused: starting empty
+  would look to the user as if their data had gone.
+
+  A file owned by another account is not moved. `/tmp` is open to everyone, so
+  anyone could have left it there, with accounts of their own choosing in it. It
+  is reported in the log instead.
+  """
+  @spec move_in(Path.t(), Path.t(), (binary() -> term())) ::
+          :moved | :nothing_to_move | {:error, reason()}
+  def move_in(path, old, check) do
+    with {:error, :enoent} <- File.stat(path),
+         {:ok, _stat} <- File.lstat(old) do
+      target = follow_links(path)
+      temporary = temporary_name(target)
+      result = copy_in(temporary, target, old, check)
+      _ = File.rm(temporary)
+      finish_move(result, old, path)
+    else
+      _new_file_exists_or_old_one_does_not -> :nothing_to_move
+    end
+  end
+
+  # The empty temporary file also shows which account this server runs as.
+  defp copy_in(temporary, target, old, check) do
+    with :ok <- make_directory(Path.dirname(target)),
+         :ok <- write_new(temporary, 0o600, ""),
+         :ok <- same_owner(temporary, old),
+         {:ok, _stamp} <- stamp(old),
+         {:ok, body} <- File.read(old),
+         :ok <- check_contents(check, body),
+         :ok <- File.rm(temporary),
+         :ok <- write_new(temporary, 0o600, body) do
+      # Unlike a rename, a link fails if the target exists. If two requests or
+      # servers get here together, neither replaces what the other has saved.
+      File.ln(temporary, target)
+    end
+  end
+
+  defp finish_move(:ok, old, path) do
+    Logger.warning("moved saved data from #{old} to #{path}")
+
+    with {:error, reason} <- File.rm(old) do
+      Logger.warning(
+        "#{old} could not be removed (#{describe(reason)}); only #{path} is used now"
+      )
+    end
+
+    :moved
+  end
+
+  defp finish_move({:error, :eexist}, _old, _path), do: :nothing_to_move
+
+  defp finish_move({:error, :another_owner}, old, path) do
+    Logger.error(
+      "ignored #{old}: it belongs to another account, so it may not be yours. " <>
+        "If it is, copy it to #{path} and restart."
+    )
+
+    :nothing_to_move
+  end
+
+  defp finish_move({:error, reason}, old, path) do
+    Logger.error(
+      "saved data in #{old} could not be moved to #{path}: #{describe(reason)}. " <>
+        "It has been left unchanged. Repair it, or move it away to start with an empty store."
+    )
+
+    {:error, :store_unreadable}
+  end
+
+  defp check_contents(check, body) do
+    check.(body)
+    :ok
+  rescue
+    error -> {:error, error}
+  end
+
+  # Both the entry itself and what it points to, in case it is a link.
+  defp same_owner(ours, old) do
+    with {:ok, %{uid: uid}} <- File.stat(ours),
+         {:ok, %{uid: ^uid}} <- File.lstat(old),
+         {:ok, %{uid: ^uid}} <- File.stat(old) do
+      :ok
+    else
+      {:error, reason} -> {:error, reason}
+      {:ok, _stat} -> {:error, :another_owner}
+    end
+  end
+
+  defp warn_about_leftover(store) do
+    if File.exists?(store.path) and File.exists?(store.old_path) do
+      Logger.warning("#{store.path} is used; #{store.old_path} also exists and is ignored")
+    end
+  end
+
   # -- Writing ---------------------------------------------------------------
 
   defp save(%{data: data} = store, data), do: {:ok, store}
@@ -166,9 +279,9 @@ defmodule Stapeln.StoreFile do
   @spec replace(Path.t(), iodata()) :: :ok | {:error, term()}
   def replace(path, body) do
     target = follow_links(path)
-    temporary = "#{target}.#{Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)}.tmp"
+    temporary = temporary_name(target)
 
-    with :ok <- File.mkdir_p(Path.dirname(target)),
+    with :ok <- make_directory(Path.dirname(target)),
          {:ok, mode} <- mode(target),
          :ok <- write_new(temporary, mode, body),
          :ok <- File.rename(temporary, target) do
@@ -177,6 +290,20 @@ defmodule Stapeln.StoreFile do
       {:error, reason} ->
         _ = File.rm(temporary)
         {:error, reason}
+    end
+  end
+
+  defp temporary_name(target) do
+    "#{target}.#{Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)}.tmp"
+  end
+
+  @doc "Creates a directory that only its owner can open. One that exists is left as it is."
+  @spec make_directory(Path.t()) :: :ok | {:error, term()}
+  def make_directory(directory) do
+    if File.dir?(directory) do
+      :ok
+    else
+      with :ok <- File.mkdir_p(directory), do: File.chmod(directory, 0o700)
     end
   end
 

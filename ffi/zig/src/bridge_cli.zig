@@ -93,12 +93,14 @@ pub fn main() !void {
     const op = args[1];
     const payload_json = args[2];
 
+    // The caller says where the store is. A built-in default would be a second
+    // opinion about where the user's data lives.
+    const configured_path = std.process.getEnvVarOwned(allocator, "STAPELN_NATIVE_STORE") catch
+        return writeError("store_path_missing");
+
     // Links are followed once, here, so that reads, the lock and the rename all
     // use the real file.
-    const store_path = try followLinks(
-        allocator,
-        std.process.getEnvVarOwned(allocator, "STAPELN_NATIVE_STORE") catch "/tmp/stapeln-native-store.json",
-    );
+    const store_path = try followLinks(allocator, configured_path);
 
     if (std.mem.eql(u8, op, "create_stack")) {
         const payload = parsePayload(CreatePayload, allocator, payload_json) catch

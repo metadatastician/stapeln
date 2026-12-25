@@ -239,6 +239,25 @@ cd backend
 mix test
 ----
 
+== Where Data Is Saved
+
+Without a VeriSimDB server, the backend saves stacks, pipelines, accounts,
+settings and its audit log as files in one directory:
+
+* `STAPELN_DATA_DIR`, if it is set. In a container, point it at a volume.
+* Otherwise the user's application data directory: on Linux
+  `$XDG_DATA_HOME/stapeln`, normally `~/.local/share/stapeln`.
+
+Do not let two servers share the directory.
+
+Earlier versions used `/tmp`, which many systems empty at every restart. When the
+backend starts, it moves those files to the new directory and says so in the log.
+It does not move a file that is damaged (requests for that data get a 503 answer
+until it is repaired or moved away) or that belongs to another account.
+
+A damaged file is never overwritten. The log names the file and what is wrong with
+it. Repair it, or move it away to start empty; no restart is needed.
+
 == Production Build
 
 === Frontend

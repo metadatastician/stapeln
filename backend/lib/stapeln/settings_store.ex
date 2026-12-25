@@ -9,17 +9,18 @@ defmodule Stapeln.SettingsStore do
   in memory and saved to one JSON file; see `Stapeln.StoreFile` for what happens
   when that file is damaged or cannot be saved.
 
-  Set the file with `config :stapeln, settings_store_file: path`, or nil to keep
+  The file is `settings.json` in the directory described in `Stapeln.DataDir`. To put
+  it elsewhere, set `config :stapeln, settings_store_file: path`, or nil to keep
   the settings in memory only.
   """
 
   use GenServer
 
+  alias Stapeln.DataDir
   alias Stapeln.DbStore
   alias Stapeln.StoreFile
 
   @name __MODULE__
-  @default_persist_path "/tmp/stapeln-settings.json"
 
   @default_settings %{
     "theme" => "dark",
@@ -52,9 +53,12 @@ defmodule Stapeln.SettingsStore do
 
   @impl true
   def init(_opts) do
-    path = Application.get_env(:stapeln, :settings_store_file, @default_persist_path)
+    {:ok,
+     StoreFile.open([empty: @default_settings, decode: &decode/1, encode: & &1] ++ location())}
+  end
 
-    {:ok, StoreFile.open(path: path, empty: @default_settings, decode: &decode/1, encode: & &1)}
+  defp location do
+    :stapeln |> Application.fetch_env(:settings_store_file) |> DataDir.location("settings.json")
   end
 
   @impl true

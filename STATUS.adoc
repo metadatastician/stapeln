@@ -89,7 +89,7 @@ tests that ran and passed, not grep matches.
 | Suite | Cases | Command
 
 | Elixir ExUnit
-| *242*
+| *299*
 | `cd backend && mix test`
 
 | Deno / JS
@@ -174,7 +174,7 @@ exemplar — it type-checks, compiles, and carries no retained-ReScript block.
 
 | Backend Tests
 | PASS
-| 242 ExUnit tests; gates PRs
+| 299 ExUnit tests; gates PRs
 
 | E2E and Property Tests
 | PASS

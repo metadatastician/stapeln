@@ -8,12 +8,14 @@ defmodule Stapeln.StackStore do
   `Stapeln.StoreFile` for what happens when the file is damaged or cannot be
   saved: every function here can return its errors.
 
-  Set the file with `config :stapeln, stack_store_file: path`, or nil to keep the
-  stacks in memory only.
+  The file is `stacks.json` in the directory described in `Stapeln.DataDir`. To put
+  it elsewhere, set `config :stapeln, stack_store_file: path`, or nil to keep
+  the stacks in memory only.
   """
 
   use GenServer
 
+  alias Stapeln.DataDir
   alias Stapeln.StoreFile
 
   @type service :: %{optional(atom()) => term()}
@@ -28,7 +30,6 @@ defmodule Stapeln.StackStore do
         }
 
   @name __MODULE__
-  @default_persist_path "/tmp/stapeln-stack-store.json"
   @empty %{next_id: 1, stacks: %{}}
 
   @spec start_link(term()) :: GenServer.on_start()
@@ -63,8 +64,11 @@ defmodule Stapeln.StackStore do
 
   @impl true
   def init(_opts) do
-    path = Application.get_env(:stapeln, :stack_store_file, @default_persist_path)
-    {:ok, StoreFile.open(path: path, empty: @empty, decode: &decode/1, encode: &encode/1)}
+    {:ok, StoreFile.open([empty: @empty, decode: &decode/1, encode: &encode/1] ++ location())}
+  end
+
+  defp location do
+    :stapeln |> Application.fetch_env(:stack_store_file) |> DataDir.location("stacks.json")
   end
 
   @impl true
