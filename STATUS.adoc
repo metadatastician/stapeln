@@ -81,30 +81,33 @@ placeholder-free and confidently wrong.
 
 == Test inventory
 
-Counted at `1ef613d`. Commands given so the numbers reproduce.
+Run on 2026-12-25 against `f81c249` plus the fixes in the same change. Counts are
+tests that ran and passed, not grep matches.
 
 [cols="2,1,4", options="header"]
 |===
 | Suite | Cases | Command
 
 | Elixir ExUnit
-| *162*
-| `mix test` — also the count CI reports
+| *226*
+| `cd backend && mix test`
 
 | Deno / JS
-| 112
-| `grep -rhoE '\.test\(' tests \| wc -l`
+| 137
+| `deno test --allow-all --node-modules-dir=manual tests frontend/tests`, after
+  `deno install --frozen` in `frontend/`
 
 | Zig
-| 16
-| `grep -rhoE '^\s*test "' ffi/zig \| wc -l`
+| 36
+| `zig build test` with Zig 0.15.2: 15 in `ffi/zig`, 21 in `dom-mounter/ffi/zig`.
+  `verified-container-spec/ffi/zig` is an unfilled template and does not build
 
 | Idris2
 | 16 modules
 | custom `Test/Spec.idr` harness — cases not grep-enumerable
 |===
 
-*The 162 ExUnit tests now gate merges.* `backend-test.yml` runs `mix test` on
+*The ExUnit tests now gate merges.* `backend-test.yml` runs `mix test` on
 every PR and is green on `main` — closing what this document previously recorded
 as debt T-2 ("no GitHub workflow runs `mix test`").
 
@@ -171,7 +174,7 @@ exemplar — it type-checks, compiles, and carries no retained-ReScript block.
 
 | Backend Tests
 | PASS
-| 162 ExUnit tests; gates PRs
+| 226 ExUnit tests; gates PRs
 
 | E2E and Property Tests
 | PASS

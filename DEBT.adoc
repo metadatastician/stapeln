@@ -267,7 +267,15 @@ than structural — and `stackId = 0` was the exact defect PR ++#++17 existed to
 
 353 lines, 5 working operations, unreachable from any build. Carried from 2026-07-28.
 
-*Next move:* add the build target or move the file out of `src/`.
+*RESOLVED 2026-12-25:* `zig build` installs it as `stapeln_bridge`, with two tests.
+
+[[c-6--the-documented-json-c-abi-is-not-exported]]
+=== C-6 · The documented JSON C ABI is not exported
+
+`ABI-FFI-README.adoc` lists `stapeln_create_stack_json` and related functions.
+`ffi/zig/src/main.zig` exports none of them, so `zig build test-integration` cannot link.
+
+*Next move:* export them, or correct the document and the test.
 
 [[c-5--committed-build-artefacts--low]]
 === C-5 · Committed build artefacts — LOW
