@@ -87,6 +87,21 @@ defmodule StapelnGrpc.StackService.ServerTest do
     assert error.status in [:unauthenticated, 16]
   end
 
+  @tag :capture_log
+  test "a failing stack store is reported as unavailable" do
+    System.put_env("STAPELN_NATIVE_FFI_BIN", "/nonexistent/stapeln_bridge")
+    on_exit(fn -> System.delete_env("STAPELN_NATIVE_FFI_BIN") end)
+
+    for call <- [
+          fn -> Server.create_stack(%CreateStackRequest{name: "x"}, authorized_stream()) end,
+          fn -> Server.list_stacks(%ListStacksRequest{}, authorized_stream()) end,
+          fn -> Server.get_stack(%GetStackRequest{id: "1"}, authorized_stream()) end
+        ] do
+      error = assert_raise GRPC.RPCError, call
+      assert error.status == GRPC.Status.unavailable()
+    end
+  end
+
   defp authorized_stream do
     %{http_request_headers: %{"authorization" => "Bearer #{api_token()}"}}
   end

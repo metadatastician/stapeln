@@ -63,6 +63,18 @@ pub fn build(b: *std.Build) void {
     });
     b.installArtifact(crypto_static_lib);
 
+    // --- Bridge executable (spawned by Stapeln.NativeBridge) ---
+
+    const bridge = b.addExecutable(.{
+        .name = "stapeln_bridge",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/bridge_cli.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    b.installArtifact(bridge);
+
     // --- Tests ---
 
     const tests = b.addTest(.{
@@ -82,9 +94,38 @@ pub fn build(b: *std.Build) void {
         }),
     });
 
+    const bridge_tests = b.addTest(.{
+        .name = "bridge_cli",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/bridge_cli.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+
     const run_tests = b.addRunArtifact(tests);
     const run_crypto_tests = b.addRunArtifact(crypto_tests);
     const test_step = b.step("test", "Run all Zig unit tests");
     test_step.dependOn(&run_tests.step);
     test_step.dependOn(&run_crypto_tests.step);
+    test_step.dependOn(&b.addRunArtifact(bridge_tests).step);
+
+    // Integration tests: call the C ABI the way a consumer links it.
+    //
+    // NOT part of `test`, because it cannot link yet: it calls the JSON stack
+    // ABI that ABI-FFI-README.adoc documents (stapeln_create_stack_json and
+    // friends) and src/main.zig exports none of those symbols. The step exists
+    // so the gap is visible and fails loudly. See DEBT.adoc C-6.
+    const integration_tests = b.addTest(.{
+        .name = "integration",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("test/integration_test.zig"),
+            .target = target,
+            .optimize = optimize,
+        }),
+    });
+    integration_tests.linkLibrary(static_lib);
+    integration_tests.linkLibC();
+    const integration_step = b.step("test-integration", "Run C ABI integration tests (fails: exports missing)");
+    integration_step.dependOn(&b.addRunArtifact(integration_tests).step);
 }

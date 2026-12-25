@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # This workflow is managed by gh actions-lock.
 #
-# The 122 ExUnit tests in backend/ gated NOTHING on GitHub until this existed.
+# The ExUnit tests in backend/ gated NOTHING on GitHub until this existed.
 # `mix test` appeared only in .gitlab-ci.yml, while GitHub is the forge that
 # gates merges here -- so the largest test suite in the repo was decorative.
 #
@@ -57,3 +57,34 @@ jobs:
       - name: Run tests
         run: mix test
         working-directory: backend
+
+  # The backend spawns stapeln_bridge from ffi/zig when STAPELN_NATIVE_FFI_BIN
+  # is set. Zig comes from its own release archive, checked against the
+  # published SHA-256, for the same reason as above: no third-party `uses:`.
+  zig-test:
+    name: zig build test (FFI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ZIG_VERSION: "0.15.2"
+      ZIG_SHA256: 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install Zig
+        run: |
+          archive="$RUNNER_TEMP/zig.tar.xz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          echo "${ZIG_SHA256}  ${archive}" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/zig"
+          tar -xJf "$archive" -C "$RUNNER_TEMP/zig" --strip-components=1
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+
+      - name: Build and test the stapeln FFI and bridge
+        run: zig build install test --summary all
+        working-directory: ffi/zig
+
+      - name: Build and test the DOM mounter FFI
+        run: zig build install test --summary all
+        working-directory: dom-mounter/ffi/zig
