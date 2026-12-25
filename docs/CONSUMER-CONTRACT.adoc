@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: CC-BY-SA-4.0
+= Stapeln consumer contract
+:toc:
+
+How another repository gets a container stack from stapeln, from the command
+line, without the web app. Written 2026-12-25. `STATUS.adoc` stays the source
+of truth for measured state; where this page and it disagree, it wins.
+
+== The contract
+
+[cols="1,4"]
+|===
+| In
+| One file in the consumer repository: a *design document*
+  (`stapeln.design.json`), the same schema the canvas saves and
+  `Stapeln.Design` reads. No second schema exists for this path.
+
+| Also in
+| Four provenance values, never defaulted: `--author`, `--email`, `--license`,
+  `--owner`. Optional: `--name`, `--version`, `--repo`, `--forge`, `--registry`.
+
+| Out, accepted (exit 0)
+| The eleven-file bundle `Stapeln.BundleCodegen` already emits
+  (`compose.toml`, `compose.yaml`, `compose.example.toml`, `stack.lock`,
+  `manifest.toml`, `vordr.toml`, `rokur.toml`, `.gatekeeper.yaml`,
+  `deploy.k9.ncl`, `ct-build.sh`, `stapeln.design.json`) plus
+  `stapeln.report.json`.
+
+| Out, refused (exit 1)
+| `stapeln.report.json` only. No bundle file is written.
+|===
+
+[source,console]
+----
+scripts/stapeln-compile.sh --design PATH/stapeln.design.json --out DIR \
+    --author NAME --email ADDR --license SPDX --owner OWNER
+----
+
+which is `cd backend && mix stapeln.compile …` with the caller's relative
+paths resolved. `--report-only` runs the gate and writes just the report.
+
+=== What refuses a design
+
+* A provenance value is missing, or an emitted `.toml` or `stack.lock` does
+  not decode with a real TOML decoder (exit 1, no report).
+* It is not a design document (`Stapeln.Design.valid?/1`).
+* `Stapeln.ValidationEngine` raises a `high` or `critical` finding: empty
+  stack, duplicate service name, port conflict, invalid port, dependency
+  cycle, dangerous mount, hard-coded secret.
+* `Stapeln.SecurityScanner` raises a `critical` vulnerability (for example a
+  database on its default port).
+* A template token has no source, or the emitted `stack.lock` fails
+  `Stapeln.StackLockCheck` against the design bytes shipped beside it.
+
+`low` and `medium` findings are recorded in the report and do not refuse.
+
+=== The report
+
+`stapeln.report.json`: `verdict`, every finding, the ids that blocked, the
+checks that ran, a `sha256` and byte count per emitted file, and `not_checked`.
+Keys are sorted. It is *not* yet passed through the estate `ijson-jcs` tool,
+so it claims no JCS conformance.
+
+`accepted` means the five listed checks passed. It does not mean an image was
+built, scanned, signed or run, and no part is verified: `stack.lock` carries
+`verified = false` for every part in v1. The report states this itself.
+
+== What works, and what was run
+
+[cols="3,2"]
+|===
+| Claim | Evidence
+
+| `Stapeln.Contract.compile/2`: accept, emit, re-read from disk, check digests
+| `mix test test/stapeln/contract_test.exs`: 13 tests, 0 failures
+
+| Refusal: port conflict, dependency cycle, empty canvas, non-design, missing provenance
+| same run; each asserts no files and the blocking id
+
+| `scripts/stapeln-compile.sh` from another directory, accept and refuse
+| run by hand from a scratch directory: exit 0 with 11 files + report; exit 1 with the report only
+
+| Whole backend suite after the change
+| `mix test`: 239 tests, 0 failures (Elixir 1.17.3, OTP 25)
+|===
+
+== Defects this path found
+
+* *Cycle detection never fired* (fixed here). `ValidationEngine` compared a
+  neighbour with the last element of the path, which is the node being
+  expanded, so `services.circular_dependency` was unreachable. It now compares
+  with the head. No test covered it before; `contract_test.exs` does.
+* *`compose.toml` is invalid TOML when the first service is named `rokur` or
+  `svalinn`* (not fixed). The template has fixed `[services.rokur]` and
+  `[services.svalinn]` tables, so `{{SERVICE_NAME}}` duplicates one. This is the
+  shape of `backend/smoke/rokur-only.design.json`; `mix stapeln.bundle` still
+  writes that file. The contract decodes every emitted TOML file and errors.
+  The fix belongs in the template or the token model: an owner decision.
+* *Not byte-reproducible* (partly fixed). `--generated STAMP` now pins
+  `stapeln.design.json` as well as `stack.lock`. `compose.yaml` still carries
+  a wall-clock `# Generated:` comment from `Stapeln.Codegen`, and
+  `manifest.toml` carries today's date. Ten of eleven files are stable
+  within a UTC day; the report digests are of the bytes written.
+
+== What does not work
+
+* *No standalone binary.* A consumer needs Elixir >= 1.15 and a stapeln
+  checkout. Nothing publishes an escript, a container image or a release.
+* *The security scanner blocks on `critical` only.* It now reads string-keyed
+  services and raises on a stack it cannot read (before, it scanned a
+  design-derived stack as empty and graded it clean). Its `high`
+  root-container finding fires for every design component, because the design
+  schema cannot state a user, so it is reported with `blocks: false` rather
+  than refusing every design.
+* *A design component carries only id, type and port.* Image, user, mounts,
+  environment and resource limits are not in the design schema, so the
+  mount and secret rules can only fire on the legacy `services` shape. The
+  gate is real for topology (names, ports, cycles) and thin for hardening.
+* *Template drift.* `backend/priv/bundle_templates/` is documented as
+  byte-identical to `rsr-template-repo:build/container/stapeln/`. Against
+  `rsr-template-repo` at `b5da336` it is not: `rokur.toml`, `ct-build.sh` and
+  `.gatekeeper.yaml` differ, and `deploy.k9.ncl` is now `deploy.k9.ncl.in`
+  upstream. `compose.toml`, `compose.example.toml`, `manifest.toml` and
+  `vordr.toml` are identical. Which side is canonical is an owner decision.
+* *One-service token model.* `SERVICE_NAME` and `PORT` come from the first
+  service only; the template files describe one service however many the
+  design has. `compose.yaml` and `stack.lock` do carry every part.
+* *Described, not real:* `selur-compose/` is a README; `verified-container-spec`
+  is a specification with schemas and no call from this path; nothing here
+  signs, attests or consults the Idris2 proofs.
+
+== Consumer: rsr-template-repo
+
+The template ships `build/container/stapeln/` as hand-tokenised files filled
+by `just container-init`. Under this contract that directory becomes *output*:
+
+. Add `build/container/stapeln.design.json`
+  (link:../examples/consumer/rsr-template-repo/stapeln.design.json[example]).
+. Add the two recipes in
+  link:../examples/consumer/rsr-template-repo/container-stapeln.just[`container-stapeln.just`]
+  to `build/just/container.just`.
+. `just container-stapeln-compile "Name" addr@example.org MPL-2.0 owner`
+  regenerates the directory; `container-stapeln-check` gates CI.
+
+Open before the template can adopt it: the drift above, and the file name
+(`deploy.k9.ncl` here, `deploy.k9.ncl.in` there). Nothing in
+`rsr-template-repo` was edited.
+
+== Who else should draw on stapeln, in dependency order
+
+. *stapeln itself* — publish the compiler as something installable (escript
+  or pinned image); every consumer below is blocked on a checkout until then.
+. *The five satellites* (selur, vordr, rokur, svalinn, cerro-torre) — each
+  needs a part descriptor in `backend/priv/parts/`; only rokur and svalinn
+  have one. Without a descriptor a part is `design-only` with a zero sha.
+. *rsr-template-repo* — the design file plus the two recipes; resolves the
+  template drift at its source, and every minted repo inherits it.
+. *scaffoldia* — should emit the design file when it generates a repo from
+  the template, and call the contract rather than copying tokenised files.
+. *Service repos that publish an image* (boj-server and similar) — a design
+  naming their service beside rokur/svalinn, and a pinned image; they need
+  the design schema to carry image and user first.
+. *Fleet tooling* (gitbot-fleet, fleet-ledger, hypatia) — reads
+  `stapeln.report.json` as evidence; needs the report format frozen and
+  JCS-serialised.
