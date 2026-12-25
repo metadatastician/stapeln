@@ -29,7 +29,7 @@
 [cols=",,,,",options="header",]
 |===
 |Category |User Requirement |Current Implementation |Status |Action
-|*Password Hashing* |Argon2id (512 MiB, 8 iter, 4 lanes) |Not yet implemented |⚠️ TODO |Add to auth system
+|*Password Hashing* |Argon2id (512 MiB, 8 iter, 4 lanes) |Argon2id (2 GiB, 1 iter, 4 lanes), the minimum in the estate crypto policy of 2026-11-27 |✅ DONE |None
 |*General Hashing* |SHAKE3-512 (FIPS 202) |Not yet implemented |⚠️ TODO |Use for provenance
 |*PQ Signatures* |Dilithium5-AES (ML-DSA-87) |Ed25519 only |❌ GAP |*CRITICAL UPGRADE*
 |*PQ Key Exchange* |Kyber-1024 {plus} SHAKE256-KDF |Not implemented |❌ GAP |Add to TLS stack
@@ -419,7 +419,7 @@ _443._tcp.api.example.com.  IN TLSA  3 1 1 <hash>
 |PQ Signatures |FIPS 204 (ML-DSA-87) |❌ Need implementation
 |PQ KEX |FIPS 203 (ML-KEM-1024) |❌ Need implementation
 |RNG |SP 800-90Ar1 |⚠️ Need ChaCha20-DRBG
-|Password hashing |— (Argon2id) |⚠️ Need implementation
+|Password hashing |— (Argon2id) |✅ Implemented (RFC 9106)
 |TLS |— |⚠️ Need HTTP/3 {plus} QUIC
 |===
 
@@ -457,7 +457,7 @@ _443._tcp.api.example.com.  IN TLSA  3 1 1 <hash>
 
 [arabic, start=6]
 . ⚠️ *Implement SHAKE3-512* for hashing
-. ⚠️ *Add Argon2id* for password hashing
+. ✅ *Add Argon2id* for password hashing
 . ⚠️ *Implement XChaCha20-Poly1305* for encryption
 . ⚠️ *Add HKDF-SHAKE512* for key derivation
 . ⚠️ *Upgrade RNG to ChaCha20-DRBG*

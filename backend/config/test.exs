@@ -32,6 +32,10 @@ config :stapeln, :api_auth,
 # also a cross-process channel between async: true tests.
 config :stapeln, Stapeln.Auth.UserStore, persist_path: nil
 
+# Full strength takes about a second and 2 GiB for each password. The strength that
+# ships is checked in password_test.exs.
+config :stapeln, Stapeln.Auth.Password, m_cost: 10
+
 # The other stores too, for the same reason. store_persistence_test.exs turns
 # files on, in a directory of its own.
 config :stapeln,

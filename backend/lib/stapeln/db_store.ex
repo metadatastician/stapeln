@@ -55,7 +55,7 @@ defmodule Stapeln.DbStore do
         {:ok, stacks}
 
       {:error, reason} ->
-        Logger.warning("DbStore.list_stacks failed: #{inspect(reason)}")
+        Logger.warning("DbStore.list_stacks failed: #{describe(reason)}")
         {:error, :db_error}
     end
   end
@@ -70,7 +70,7 @@ defmodule Stapeln.DbStore do
         {:ok, octad_to_stack(octad)}
 
       {:error, reason} ->
-        Logger.warning("DbStore.create_stack failed: #{inspect(reason)}")
+        Logger.warning("DbStore.create_stack failed: #{describe(reason)}")
         {:error, :db_error}
     end
   end
@@ -86,7 +86,7 @@ defmodule Stapeln.DbStore do
         {:error, :not_found}
 
       {:error, reason} ->
-        Logger.warning("DbStore.get_stack failed: #{inspect(reason)}")
+        Logger.warning("DbStore.get_stack failed: #{describe(reason)}")
         {:error, :db_error}
     end
   end
@@ -104,7 +104,7 @@ defmodule Stapeln.DbStore do
         {:error, :not_found}
 
       {:error, reason} ->
-        Logger.warning("DbStore.update_stack failed: #{inspect(reason)}")
+        Logger.warning("DbStore.update_stack failed: #{describe(reason)}")
         {:error, :db_error}
     end
   end
@@ -125,8 +125,41 @@ defmodule Stapeln.DbStore do
         {:ok, "user_#{octad_id}"}
 
       {:error, reason} ->
-        Logger.warning("DbStore.create_user failed: #{inspect(reason)}")
+        Logger.warning("DbStore.create_user failed: #{describe(reason)}")
         {:error, :db_error}
+    end
+  end
+
+  @doc """
+  Replaces a password record, if it is still `old`.
+
+  VeriSimDB has no conditional update, so a change made between the check and the
+  update is lost.
+  """
+  @spec replace_password_hash(String.t(), String.t(), String.t()) ::
+          :ok | {:error, :not_found | :changed | :db_error}
+  def replace_password_hash(user_id, old, new) do
+    with {:ok, octad_id} <- parse_user_id(user_id),
+         {:ok, octad} <- Client.get_octad(octad_id),
+         %{"password_hash" => ^old, "email" => email} = metadata <- octad["metadata"],
+         # The client takes the title of the octad from the :email key.
+         attrs =
+           metadata |> Map.delete("email") |> Map.merge(%{"password_hash" => new, email: email}),
+         {:ok, _octad} <- Client.update_octad(octad_id, attrs) do
+      :ok
+    else
+      :error ->
+        {:error, :not_found}
+
+      {:error, :not_found} ->
+        {:error, :not_found}
+
+      {:error, reason} ->
+        Logger.warning("DbStore.replace_password_hash failed: #{describe(reason)}")
+        {:error, :db_error}
+
+      _changed ->
+        {:error, :changed}
     end
   end
 
@@ -143,7 +176,7 @@ defmodule Stapeln.DbStore do
             {:error, :not_found}
 
           {:error, reason} ->
-            Logger.warning("DbStore.get_user failed: #{inspect(reason)}")
+            Logger.warning("DbStore.get_user failed: #{describe(reason)}")
             {:error, :db_error}
         end
 
@@ -165,7 +198,7 @@ defmodule Stapeln.DbStore do
         end
 
       {:error, reason} ->
-        Logger.warning("DbStore.get_user_by_email failed: #{inspect(reason)}")
+        Logger.warning("DbStore.get_user_by_email failed: #{describe(reason)}")
         {:error, :db_error}
     end
   end
@@ -280,6 +313,14 @@ defmodule Stapeln.DbStore do
   # ---------------------------------------------------------------------------
   # Private helpers
   # ---------------------------------------------------------------------------
+
+  # What went wrong, without quoting any data. A JSON error holds the whole reply,
+  # and a reply about users holds their password records.
+  defp describe({kind, reason}), do: "#{describe(kind)}: #{describe(reason)}"
+  defp describe(%module{reason: reason}) when is_atom(reason), do: "#{inspect(module)} #{reason}"
+  defp describe(%module{}), do: inspect(module)
+  defp describe(reason) when is_atom(reason) or is_integer(reason), do: to_string(reason)
+  defp describe(_reason), do: "unknown error"
 
   defp octad_to_stack(octad) do
     meta = octad["metadata"] || %{}

@@ -59,18 +59,31 @@ defmodule Stapeln.Auth.UserStore do
   @spec create(String.t(), String.t()) ::
           {:ok, String.t()} | {:error, :email_taken | StoreFile.reason()}
   def create(email, password_hash) do
-    GenServer.call(@name, {:create, email, password_hash})
+    # Records travel inside functions, which a crash report shows as #Function<...>.
+    call({:create, email, fn -> password_hash end})
+  end
+
+  @doc """
+  Replaces a password record, if it is still `old`. If it is not, somebody has
+  changed it in the meantime and that change stands.
+  """
+  @spec replace_password_hash(String.t(), String.t(), String.t()) ::
+          :ok | {:error, :not_found | :changed | StoreFile.reason()}
+  def replace_password_hash(user_id, old, new) do
+    call({:replace_password_hash, user_id, fn -> {old, new} end})
   end
 
   @spec get(String.t()) :: {:ok, map()} | {:error, :not_found | StoreFile.reason()}
   def get(user_id) do
-    GenServer.call(@name, {:get, user_id})
+    call({:get, user_id})
   end
 
   @spec get_by_email(String.t()) :: {:ok, map()} | {:error, :not_found | StoreFile.reason()}
   def get_by_email(email) do
-    GenServer.call(@name, {:get_by_email, email})
+    call({:get_by_email, email})
   end
+
+  defp call(request), do: GenServer.call(@name, request)
 
   @impl true
   def init(_opts) do
@@ -88,9 +101,31 @@ defmodule Stapeln.Auth.UserStore do
   def handle_call(request, _from, store) do
     {reply, store} = StoreFile.run(store, &apply_request(request, &1))
     {:reply, reply, store}
+  rescue
+    # An error from in here can quote its arguments, and they hold every record.
+    # Only its kind and place are passed on.
+    error ->
+      places = Enum.map(__STACKTRACE__, &without_arguments/1)
+      reraise "the account store failed (#{inspect(error.__struct__)})", places
   end
 
-  defp apply_request({:create, email, password_hash}, data) do
+  defp without_arguments({module, function, arguments, location}) when is_list(arguments),
+    do: {module, function, length(arguments), Keyword.take(location, [:file, :line])}
+
+  defp without_arguments({module, function, arity, location}),
+    do: {module, function, arity, Keyword.take(location, [:file, :line])}
+
+  # What a crash report or `:sys.get_status/1` may show of this process.
+  @impl true
+  def format_status(status) do
+    Map.new(status, fn
+      {:log, _events} -> {:log, []}
+      {key, _value} when key in [:state, :message] -> {key, :hidden}
+      other -> other
+    end)
+  end
+
+  defp apply_request({:create, email, record}, data) do
     if Map.has_key?(data.by_email, email) do
       {{:error, :email_taken}, data}
     else
@@ -99,7 +134,7 @@ defmodule Stapeln.Auth.UserStore do
       user = %{
         id: user_id,
         email: email,
-        password_hash: password_hash,
+        password_hash: record.(),
         created_at: DateTime.utc_now() |> DateTime.to_iso8601()
       }
 
@@ -109,6 +144,16 @@ defmodule Stapeln.Auth.UserStore do
          users: Map.put(data.users, user_id, user),
          by_email: Map.put(data.by_email, email, user_id)
        }}
+    end
+  end
+
+  defp apply_request({:replace_password_hash, user_id, records}, data) do
+    {old, new} = records.()
+
+    case find(data.users, user_id) do
+      {:ok, %{password_hash: ^old}} -> {:ok, put_in(data.users[user_id].password_hash, new)}
+      {:ok, _changed} -> {{:error, :changed}, data}
+      {:error, :not_found} -> {{:error, :not_found}, data}
     end
   end
 

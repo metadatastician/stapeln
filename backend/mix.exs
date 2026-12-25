@@ -53,6 +53,7 @@ defmodule Stapeln.MixProject do
       # the emitted stack.lock with a real decoder so the gate is not stapeln checking
       # its own emitter with its own parser.
       {:toml, "~> 0.7"},
+      {:argon2_elixir, "~> 5.0"},
       {:dns_cluster, "~> 0.2.0"},
       {:bandit, "~> 1.5"},
       {:req, "~> 0.5"}

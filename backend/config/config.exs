@@ -36,6 +36,10 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# Never log a password that arrives as a request parameter. This is the default of
+# Phoenix, written down because it must not change without being noticed.
+config :phoenix, :filter_parameters, ["password"]
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"
