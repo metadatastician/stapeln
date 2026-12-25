@@ -1,10 +1,4 @@
-gate_deno_tests() {
-  # frontend/tests and one unit test import the compiled frontend, which needs
-  # its runtime package installed.
-  (cd "${ROOT_DIR}/frontend" && deno install --frozen) || return 1
-  cd "${ROOT_DIR}" || return 1
-  deno test --allow-all --node-modules-dir=manual tests frontend/tests
-}#!/usr/bin/env bash
+#!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 
 set -u
@@ -42,8 +36,11 @@ gate_rescript_locks_untracked() {
 }
 
 gate_deno_tests() {
+  # frontend/tests and one unit test import the compiled frontend, which needs
+  # its runtime package installed.
+  (cd "${ROOT_DIR}/frontend" && deno install --frozen) || return 1
   cd "${ROOT_DIR}" || return 1
-  deno test --allow-read --allow-write tests/stapeln.test.js
+  deno test --allow-all --node-modules-dir=manual tests frontend/tests
 }
 
 gate_frontend_build() {
