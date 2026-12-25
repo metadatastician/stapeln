@@ -109,7 +109,7 @@ defmodule Stapeln.BundleCodegen do
   def generate(stack, opts \\ []) when is_map(stack) and is_list(opts) do
     with {:ok, tokens} <- build_tokens(stack, opts),
          {:ok, files} <- render_all(tokens),
-         design <- design_json(stack),
+         design <- design_json(stack, opts),
          declaration <- StackDeclaration.lower(stack, design, opts),
          {:ok, compose} <- ComposeYaml.render(stack, declaration) do
       {:ok,
@@ -361,10 +361,13 @@ def generated_files, do: Enum.sort([@design_file, @compose_file, @stack_lock_fil
   # The canvas is the source of truth, not the generated files, so the design
   # travels inside the bundle. ST4's round-trip gate reads this back and asserts
   # design == raise(lower(design)).
-  defp design_json(stack) do
+  defp design_json(stack, opts) do
     payload = %{
       "schema" => "stapeln.design/v1",
-      "generated_at" => DateTime.utc_now() |> DateTime.to_iso8601(),
+      # `:generated` pins this stamp, as it pins stack.lock, so one design and one
+      # set of options give one set of bytes.
+      "generated_at" =>
+        Keyword.get_lazy(opts, :generated, fn -> DateTime.utc_now() |> DateTime.to_iso8601() end),
       "name" => stack_name(stack),
       "design" => Map.get(stack, :design, Map.get(stack, "design")),
       "services" => Codegen.normalise_services(stack)

@@ -258,22 +258,6 @@ until it is repaired or moved away) or that belongs to another account.
 A damaged file is never overwritten. The log names the file and what is wrong with
 it. Repair it, or move it away to start empty; no restart is needed.
 
-== Passwords and Memory
-
-The backend stores passwords with Argon2id. Building it needs a C compiler and
-`make`.
-
-Checking a password takes 2 GiB of free memory for about a second, which is the
-minimum in the estate cryptography policy. Checks run one at a time. If the memory
-is not free, nobody can sign in or register: clients get a 503 answer and the log
-says why.
-
-On a smaller machine, set `STAPELN_ARGON2_MEMORY_MIB` to a power of two, 64 or more.
-Anything under 2048 is below the policy and needs an entry in its exceptions
-register. A larger value makes passwords harder to guess from a stolen file.
-
-Records made by earlier versions are replaced when their owner next signs in.
-
 == Production Build
 
 === Frontend
