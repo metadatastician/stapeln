@@ -95,11 +95,27 @@ defmodule Stapeln.Contract do
       Keyword.take(opts, [:author, :email, :license, :owner, :version, :repo, :forge, :registry, :generated, :catalogue])
 
     with {:ok, files} <- BundleCodegen.generate(stack, bundle_opts),
+         :ok <- toml_decodes(files),
          :ok <- StackLockCheck.check(files["stack.lock"], files["stapeln.design.json"]) do
       {:ok, files, report("accepted", findings, files)}
     end
   rescue
     error in ArgumentError -> {:error, Exception.message(error)}
+  end
+
+  # Every emitted TOML file is decoded with a real decoder. The templates are
+  # token-substituted text, so a service named like one of their fixed tables
+  # (`rokur`, `svalinn`) yields a duplicate table that only a decoder notices.
+  defp toml_decodes(files) do
+    files
+    |> Enum.filter(fn {name, _} -> String.ends_with?(name, [".toml", ".lock"]) end)
+    |> Enum.sort()
+    |> Enum.find_value(:ok, fn {name, bytes} ->
+      case Toml.decode(bytes) do
+        {:ok, _} -> nil
+        {:error, reason} -> {:error, "#{name}: emitted file is not valid TOML: #{inspect(reason)}"}
+      end
+    end)
   end
 
   defp refusal(findings), do: report("refused", findings, %{})
@@ -114,7 +130,7 @@ defmodule Stapeln.Contract do
         findings |> Enum.filter(&(&1.severity in @blocking)) |> Enum.map(& &1.id) |> Enum.sort(),
       "checks" =>
         if(verdict == "accepted",
-          do: ["design.shape", "validation.no_blocking_finding", "bundle.no_placeholder", "stack_lock.structure", "stack_lock.design_sha256"],
+          do: ["design.shape", "validation.no_blocking_finding", "bundle.no_placeholder", "bundle.toml_decodes", "stack_lock.structure", "stack_lock.design_sha256"],
           else: []
         ),
       "files" =>

@@ -10,7 +10,8 @@ defmodule Stapeln.ContractTest do
   alias Stapeln.{BundleCodegen, Contract, StackLockCheck}
 
   @required [author: "A. Author", email: "a@example.org", license: "MPL-2.0", owner: "acme"]
-  @good Path.expand("../../smoke/rokur-only.design.json", __DIR__)
+  @good Path.expand("../../../examples/consumer/rsr-template-repo/stapeln.design.json", __DIR__)
+  @collides Path.expand("../../smoke/rokur-only.design.json", __DIR__)
   @conflict Path.expand("../../../examples/consumer/port-conflict.design.json", __DIR__)
 
   defp design(path), do: path |> File.read!() |> Jason.decode!()
@@ -46,6 +47,7 @@ defmodule Stapeln.ContractTest do
 
       assert {:ok, compose} = Toml.decode(File.read!(Path.join(dir, "compose.toml")))
       assert is_map(compose)
+      assert Map.has_key?(compose["services"], "app")
       assert File.read!(Path.join(dir, "compose.yaml")) =~ "rokur"
     end
 
@@ -54,11 +56,18 @@ defmodule Stapeln.ContractTest do
       assert Enum.any?(report["not_checked"], &(&1 =~ "verified = false"))
     end
 
-    test "the same design compiles to the same bytes" do
+    test "the same design and options compile to the same bytes, bar one comment" do
       opts = @required ++ [generated: "2026-12-25T00:00:00Z"]
       assert {:ok, a, _} = Contract.compile(design(@good), opts)
       assert {:ok, b, _} = Contract.compile(design(@good), opts)
-      assert Map.delete(a, "manifest.toml") == Map.delete(b, "manifest.toml")
+      # Ten of eleven files are byte-identical given `:generated` (manifest.toml
+      # within one UTC day: CURRENT_DATE). compose.yaml is not: Stapeln.Codegen
+      # stamps a wall-clock "# Generated:" comment that no option pins. Recorded
+      # as a defect in docs/CONSUMER-CONTRACT.adoc; this asserts what is true.
+      assert Map.delete(a, "compose.yaml") == Map.delete(b, "compose.yaml")
+      strip = fn yaml -> String.replace(yaml, ~r/^# Generated: .*$/m, "") end
+      assert strip.(a["compose.yaml"]) == strip.(b["compose.yaml"])
+      assert a["compose.yaml"] =~ ~r/^# Generated: /m
     end
   end
 
@@ -97,6 +106,15 @@ defmodule Stapeln.ContractTest do
       assert {:refused, report} = Contract.compile(%{"hello" => "world"}, @required)
       assert report["blocking"] == ["design.invalid"]
     end
+  end
+
+  test "a service named like a fixed template table is an error, not a broken compose.toml" do
+    # Known defect, recorded rather than hidden: compose.toml has a fixed
+    # [services.rokur], so a first service called "rokur" duplicates the table.
+    # The emitter still produces the file; the contract refuses to hand it on.
+    assert {:error, reason} = Contract.compile(design(@collides), @required)
+    assert reason =~ "compose"
+    assert reason =~ "not valid TOML"
   end
 
   test "missing provenance metadata is an error, not a default" do

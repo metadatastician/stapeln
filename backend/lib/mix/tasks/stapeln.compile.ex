@@ -31,6 +31,7 @@ defmodule Mix.Tasks.Stapeln.Compile do
     repo: :string,
     forge: :string,
     registry: :string,
+    generated: :string,
     report_only: :boolean
   ]
 

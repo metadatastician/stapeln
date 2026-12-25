@@ -296,7 +296,9 @@ defmodule Stapeln.ValidationEngine do
 
     Enum.find_value(neighbours, fn neighbour ->
       cond do
-        neighbour == List.last(path) and length(path) > 1 ->
+        # The start is the head: `path` grows at the tail, so its last element is
+        # the node being expanded and comparing against it never matched.
+        neighbour == hd(path) ->
           # Found cycle back to start
           path ++ [neighbour]
 
