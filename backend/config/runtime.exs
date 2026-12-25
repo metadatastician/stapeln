@@ -30,6 +30,15 @@ if config_env() != :test and data_dir != "" do
   config :stapeln, :data_dir, Path.expand(data_dir)
 end
 
+# How much memory checking a password takes; see Stapeln.Auth.Password.
+if config_env() != :test and System.get_env("STAPELN_ARGON2_MEMORY_MIB", "") != "" do
+  config :stapeln,
+         Stapeln.Auth.Password,
+         Stapeln.Auth.Password.settings_for_memory!(
+           System.fetch_env!("STAPELN_ARGON2_MEMORY_MIB")
+         )
+end
+
 config :stapeln, StapelnWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4010"))]
 

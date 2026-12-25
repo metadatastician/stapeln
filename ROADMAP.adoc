@@ -158,7 +158,7 @@
 * [ ] Dilithium5 as primary signer
 * [ ] HTTP/3 {plus} QUIC migration
 * [ ] SHAKE3-512 hashing
-* [ ] Argon2id passwords (512 MiB, 8 iterations)
+* [x] Argon2id passwords (2 GiB, 1 iteration, 4 lanes: the minimum in the estate crypto policy)
 * [ ] XChaCha20-Poly1305 bundle encryption
 
 [[phase-6-10-release-target-q3-2026]]

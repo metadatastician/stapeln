@@ -20,6 +20,7 @@ defmodule Stapeln.Application do
       Stapeln.StackStore,
       Stapeln.PipelineStore,
       Stapeln.Auth.UserStore,
+      Stapeln.Auth.Password,
       Stapeln.SettingsStore,
       Stapeln.Firewall.PinholeManager,
       Stapeln.SimulationServer,
