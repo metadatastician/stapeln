@@ -19,8 +19,8 @@
 services:
   api:
     environment:
-      - DATABASE_PASSWORD=supersecret123
-      - API_KEY=sk-1234567890
+      - DATABASE_PASSWORD=YOUR_PASSWORD_HERE
+      - API_KEY=YOUR_PASSWORD_HERE
 ----
 
 *Why this is TERRIBLE*:
@@ -29,7 +29,7 @@ services:
 ----
 # Anyone with container access can read secrets
 docker exec api-1 env
-# DATABASE_PASSWORD=supersecret123  ← Visible in plain text!
+# DATABASE_PASSWORD=YOUR_PASSWORD_HERE  ← Visible in plain text!
 
 # Secrets visible in docker inspect
 docker inspect api-1 | grep -A 5 environment
