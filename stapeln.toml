@@ -495,7 +495,7 @@ expose = [4000, 4001, 3000]
 [targets.production]
 description = "Minimal production image — OTP release + static assets + Zig FFI"
 layers = ["runtime"]
-env = { MIX_ENV = "prod", LOG_LEVEL = "info", PHX_SERVER = "true", RELEASE_COOKIE = "stapeln_prod" }
+env = { MIX_ENV = "prod", LOG_LEVEL = "info", PHX_SERVER = "true", RELEASE_DISTRIBUTION = "none" }
 
 [targets.test]
 description = "Test target — all toolchains + test deps + fuzz harness"
@@ -536,7 +536,7 @@ network = "stapeln-net"
 [compose.services.backend]
 target = "production"
 ports = ["4000:4000", "4001:4001"]
-env = { DATABASE_URL = "ecto://stapeln:${POSTGRES_PASSWORD:-stapeln}@db:5432/stapeln_prod", SECRET_KEY_BASE = "${SECRET_KEY_BASE}" }
+env = { DATABASE_URL = "ecto://stapeln:${POSTGRES_PASSWORD}@db:5432/stapeln_prod", SECRET_KEY_BASE = "${SECRET_KEY_BASE}" }
 depends-on = ["db"]
 restart = "unless-stopped"
 

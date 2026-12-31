@@ -5,7 +5,8 @@ import Config
 # you can enable the server option below.
 config :stapeln, StapelnWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4002],
-  secret_key_base: "09oxWpFg/+JTtpvubG7IZv5NdfROklSAyHoqBUqY2akbAZId6Zf83GVifWDbML5o",
+  # A fresh random key for each run, so no key is ever committed.
+  secret_key_base: Base.encode64(:crypto.strong_rand_bytes(48)),
   server: false
 
 # Print only warnings and errors during test

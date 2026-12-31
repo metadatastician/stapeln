@@ -14,7 +14,10 @@ config :stapeln, StapelnWeb.Endpoint,
   check_origin: false,
   code_reloader: true,
   debug_errors: true,
-  secret_key_base: "FdnwEE50yqBGBolOBZVLVa9yXNJ/bQRHg1PmAD/ft4yHd1sGZRq1zw6CyJurLO7X",
+  # Never commit a value here, not even for development. Set SECRET_KEY_BASE to
+  # keep sessions across restarts; otherwise each start gets a fresh random key.
+  secret_key_base:
+    System.get_env("SECRET_KEY_BASE") || Base.encode64(:crypto.strong_rand_bytes(48)),
   watchers: []
 
 # ## SSL Support
