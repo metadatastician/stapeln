@@ -80,7 +80,7 @@ Only proceed once the user has explicitly confirmed the intended target.
 
 ## Workflow
 1. Inspect `.machines_readable/6scm/STATE.scm` for blockers and next actions.
-2. Respect any constraints listed inside `.machines_readable/6scm/AGENTIC.scm` when tooling changes are requested.
+2. Respect any constraints listed inside `.machine_readable/descriptiles/AGENTIC.deed` when tooling changes are requested. That deed is the canonical AGENTIC descriptile (A2ML retired, Hypatia SD007): it records what agents may do, tied by `:of-chora` to the identity uuid in `.machine_readable/CLADE.a2ml`; how agents work remains `.machine_readable/agent_instructions/methodology.a2ml`.
 3. After finishing edits, update STATE with your outcomes and commit with a concise, imperative message.
 
 ## Delivery Promises
